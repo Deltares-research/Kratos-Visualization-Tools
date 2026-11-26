@@ -1,0 +1,26 @@
+{
+  "dimension": 2,
+  "elements": {
+    "default": "SmallStrainUPwDiffOrderElement",
+	    "by_physical_name": {
+			"sheetpile_1_8": "LinearTimoshenkoCurvedBeamElement2D3N",
+			"sheetpile_9": "LinearTimoshenkoCurvedBeamElement2D3N"
+		}
+  },
+  "conditions": {
+    "default": "LineCondition{dim}{nn}N",
+    "by_physical_name": {
+      "kraan_load_p1": "LineLoadDiffOrderCondition2D3N",
+      "kraan_load_p2": "LineLoadDiffOrderCondition2D3N",
+      "crest_loads": "LineLoadDiffOrderCondition2D3N",
+      "water_pressure_boundary": "LineNormalLoadDiffOrderCondition2D3N"
+    }
+  },
+    "boundaries_nodes_only": {
+    "physical_names": [
+      "ground_left_boundary", "ground_right_boundary", "Bottom",
+      "Slag_1_boundary", "Slag_2_boundary", "Slag_3_boundary", "Slag_4_boundary", "Slag_5_boundary", "Slag_6_boundary"
+    ],
+    "physical_tags": []
+  }
+}

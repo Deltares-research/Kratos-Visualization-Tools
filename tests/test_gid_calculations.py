@@ -42,6 +42,66 @@ def test_difference_interpolation_and_symmetric_scale():
     assert viz.calculate_symmetric_scale(np.array([-2.0, 5.0])) == (-5.0, 5.0)
 
 
+def test_indexed_interpolation_matches_original_with_ties_and_missing_values():
+    points = np.array([
+        [0., 0.], [0., 0.], [1., 0.], [-1., 0.], [0., 1.], [0., -1.],
+        [1., 1.], [-1., 1.], [1., -1.], [-1., -1.], [2., 2.], [3., 3.],
+    ])
+    values = np.array([3., 30., 5., 7., 11., 13., 17., 19., 23., 29., np.nan, 31.])
+    targets = np.array([[0., 0.], [0.2, 0.3], [0., 2.], [8., 9.]])
+    field = {"points": points, "scalar": values}
+    filtered = points[np.isfinite(values)]
+    finite_values = values[np.isfinite(values)]
+    expected = []
+    for point in targets:
+        distances = np.sum((filtered - point) ** 2, axis=1)
+        closest = int(np.argmin(distances))
+        if distances[closest] < 1e-16:
+            expected.append(finite_values[closest])
+        else:
+            indices = np.argpartition(distances, 7)[:8]
+            weights = 1.0 / (distances[indices] + 1e-12)
+            expected.append(np.sum(weights * finite_values[indices]) / np.sum(weights))
+    np.testing.assert_allclose(viz.interpolate_scalar_field(field, targets), expected, rtol=1e-13)
+    assert viz.interpolate_scalar_field(field, targets)[0] == 3.
+
+
+def test_indexed_interpolation_handles_small_empty_and_invalid_inputs():
+    targets = np.array([[0., 0.], [1., 0.]])
+    field = {"points": np.array([[0., 0.], [2., 0.]]), "scalar": np.array([2., 4.])}
+    np.testing.assert_allclose(viz.interpolate_scalar_field(field, targets), [2., 3.])
+    np.testing.assert_array_equal(viz.interpolate_scalar_field(field, np.empty((0, 2))), [])
+    field["scalar"][:] = np.nan
+    assert np.isnan(viz.interpolate_scalar_field(field, targets)).all()
+    field["scalar"][0] = 2.
+    with pytest.raises(ValueError, match="coordinates must be finite"):
+        viz.interpolate_scalar_field(field, np.array([[np.nan, 0.]]))
+    with pytest.raises(ValueError, match="distances are too large"):
+        viz.interpolate_scalar_field(
+            {"points": np.array([[1e308, 0.]]), "scalar": np.array([1.])},
+            np.array([[-1e308, 0.]]),
+        )
+
+
+def test_indexed_interpolation_preserves_neighbor_boundary_ties():
+    points = np.array([
+        [5., 0.], [-5., 0.], [0., 5.], [0., -5.], [3., 4.], [-3., 4.],
+        [3., -4.], [-3., -4.], [4., 3.], [-4., 3.], [4., -3.], [-4., -3.],
+    ])
+    values = np.arange(len(points), dtype=float)
+    selected = np.argpartition(np.sum(points**2, axis=1), 7)[:8]
+    actual = viz.interpolate_scalar_field(
+        {"points": points, "scalar": values}, np.array([[0., 0.]])
+    )
+    np.testing.assert_allclose(actual, [np.mean(values[selected])])
+
+
+def test_indexed_interpolation_processes_multiple_batches():
+    field = {"points": np.array([[0., 0.]]), "scalar": np.array([4.])}
+    targets = np.zeros((65537, 2))
+    np.testing.assert_array_equal(viz.interpolate_scalar_field(field, targets), np.full(len(targets), 4.))
+
+
 def test_project_gauss_values_to_surface_and_line_nodes():
     projected = viz.project_element_to_nodes(
         {

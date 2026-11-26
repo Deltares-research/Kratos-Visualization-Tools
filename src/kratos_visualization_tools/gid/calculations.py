@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
 import matplotlib.tri as mtri
+from scipy.spatial import cKDTree
 
 
 def cycle_sequence(values: Sequence[str], current: Optional[str], step: int = 1) -> str:
@@ -58,17 +59,46 @@ def interpolate_scalar_field(source_field: Dict[str, object], target_points: np.
 
     source_points = source_points[valid, :2]
     source_values = source_values[valid]
-    for index, point in enumerate(np.asarray(target_points, dtype=float)[:, :2]):
-        distances_squared = np.sum((source_points - point) ** 2, axis=1)
-        nearest = int(np.argmin(distances_squared))
-        if distances_squared[nearest] < 1e-16:
-            result[index] = source_values[nearest]
-            continue
-
-        count = min(8, len(source_values))
-        selected = np.argpartition(distances_squared, count - 1)[:count]
-        weights = 1.0 / (distances_squared[selected] + 1e-12)
-        result[index] = float(np.sum(weights * source_values[selected]) / np.sum(weights))
+    points = np.asarray(target_points, dtype=float)[:, :2]
+    if not np.all(np.isfinite(source_points)) or not np.all(np.isfinite(points)):
+        raise ValueError("Interpolation coordinates must be finite.")
+    if not len(points):
+        return result
+    tree = cKDTree(source_points)
+    count = min(8, len(source_values))
+    query_count = min(count + 1, len(source_values))
+    for start in range(0, len(points), 65536):
+        batch = points[start:start + 65536]
+        _, selected = tree.query(batch, k=query_count)
+        if query_count == 1:
+            selected = selected[:, None]
+        if np.any(selected >= len(source_values)):
+            raise ValueError("Interpolation distances are too large to represent.")
+        distances_squared = np.sum((source_points[selected] - batch[:, None, :]) ** 2, axis=2)
+        nearest = distances_squared[:, 0] < 1e-16
+        ambiguous_nearest = nearest & (query_count > 1)
+        if query_count > 1:
+            ambiguous_nearest &= np.isclose(
+                distances_squared[:, 0], distances_squared[:, 1], rtol=1e-14, atol=0
+            )
+        tied_boundary = np.zeros(len(batch), dtype=bool)
+        if query_count > count:
+            tied_boundary = np.isclose(
+                distances_squared[:, count - 1], distances_squared[:, count], rtol=1e-14, atol=0
+            )
+        weights = 1.0 / (distances_squared[:, :count] + 1e-12)
+        interpolated = np.sum(weights * source_values[selected[:, :count]], axis=1) / np.sum(weights, axis=1)
+        interpolated[nearest] = source_values[selected[nearest, 0]]
+        for i in np.flatnonzero(ambiguous_nearest | (~nearest & tied_boundary)):
+            distances = np.sum((source_points - batch[i]) ** 2, axis=1)
+            closest = int(np.argmin(distances))
+            if distances[closest] < 1e-16:
+                interpolated[i] = source_values[closest]
+            else:
+                indices = np.argpartition(distances, count - 1)[:count]
+                local_weights = 1.0 / (distances[indices] + 1e-12)
+                interpolated[i] = np.sum(local_weights * source_values[indices]) / np.sum(local_weights)
+        result[start:start + len(batch)] = interpolated
     return result
 
 

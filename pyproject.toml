@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Visualization utilities for Kratos Multiphysics simulation data"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["matplotlib>=3.5", "numpy>=1.21"]
+dependencies = ["matplotlib>=3.5", "numpy>=1.21", "scipy>=1.8"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

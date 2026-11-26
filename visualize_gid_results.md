@@ -11,7 +11,7 @@ file and can:
 - save a static plot or open an interactive viewer;
 - export values sampled along an arbitrary line to CSV.
 
-The default script only needs `numpy` and `matplotlib`; it does not run a Kratos
+The default script needs `numpy`, `scipy` and `matplotlib`; it does not run a Kratos
 simulation. The optional desktop interface additionally requires `PySide6`.
 
 After installation, `kratos-visualize-gid` accepts the same arguments as
@@ -261,7 +261,8 @@ shared color scale calculated from finite values in both solutions. Difference m
 interpolates solution 1 onto solution 2's mesh using inverse-distance weighting and plots
 `solution 2 - solution 1` on solution 2's mesh. Its automatic scale is centered on zero,
 so red and blue show opposite-signed differences. Set `--vmin` and `--vmax` to define the
-scale explicitly. In interactive mode, press `[` or `]` to narrow or
+scale explicitly. Interpolation uses a spatial index but does not distinguish coincident
+interface sides, and it can extrapolate outside the source mesh. In interactive mode, press `[` or `]` to narrow or
 widen the shared range and `a` to restore automatic scaling. Press `m` to show or hide
 both meshes; solution 1 uses solid blue lines and solution 2 uses dashed red lines.
 Press `v` to enter explicit shared limits as `vmin,vmax`; the values must be finite and

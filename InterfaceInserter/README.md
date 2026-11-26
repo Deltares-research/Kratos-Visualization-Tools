@@ -46,14 +46,25 @@ the JSON file. For example:
 }
 ```
 
-`search_radius` uses mesh coordinate units. Shared node IDs are excluded; only
-distinct nodes within the radius are considered. Choose the radius carefully
-and inspect the resulting SubModelParts.
+`search_radius` must be finite and non-negative, and uses mesh coordinate
+units. Shared node IDs are excluded; only distinct nodes within the radius are
+considered. Choose the radius carefully and inspect the resulting SubModelParts.
 
-By default, output filenames use `output_prefix` (default `out_`); existing
-files with those names are overwritten. Set `overwrite` in the JSON or pass
-`--overwrite` to replace the input files. The optional `--module-dir` selects
-custom inserter, reader and writer modules; it is not needed for standalone use.
+By default, output filenames use a non-empty `output_prefix` (default `out_`).
+The command refuses to overwrite existing prefixed output files; use a different
+prefix or remove the old outputs first. Set the JSON boolean `overwrite` to
+`true` or pass `--overwrite` to replace the input files.
+
+The runner updates only MDPA modelers referencing the input mesh; references to
+unrelated meshes are left unchanged. Relative modeler paths are resolved
+against the project file's directory. If a project has MDPA modelers but none
+references the input or output mesh, the command stops before writing. Projects
+without MDPA modelers are not checked for mesh references. Configuration and
+all project files are read and processed before output files are written;
+an I/O failure during writing can still leave partial outputs.
+
+The optional `--module-dir` selects custom inserter, reader and writer modules;
+it is not needed for standalone use.
 
 Run the included tests from the project root with:
 

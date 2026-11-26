@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Tuple
 
 _MODULE_DIR = Path(__file__).resolve().parent
 if str(_MODULE_DIR) not in sys.path:
@@ -41,13 +43,17 @@ def _resolve_paths(base_dir: Path, paths: Iterable[str]) -> List[Path]:
 
 def _retarget_import_mdpa_input_filenames(
     root: Any,
-    new_input_filename: str,
-) -> int:
-    """Retarget ImportMDPAModeler input_filename values in project parameters."""
+    input_mesh: Path,
+    output_mesh: Path,
+    project_dir: Path,
+) -> Tuple[int, int, int]:
+    """Retarget only modelers referencing the input mesh."""
     updates = 0
+    relevant = 0
+    total = 0
 
     def _walk(node: Any) -> None:
-        nonlocal updates
+        nonlocal updates, relevant, total
 
         if isinstance(node, dict):
             modeler_name = node.get("name")
@@ -55,12 +61,29 @@ def _retarget_import_mdpa_input_filenames(
             if (
                 isinstance(modeler_name, str)
                 and "importmdpamodeler" in modeler_name.lower().replace("_", "")
-                and isinstance(params, dict)
-                and isinstance(params.get("input_filename"), str)
             ):
-                if params["input_filename"] != new_input_filename:
-                    params["input_filename"] = new_input_filename
-                    updates += 1
+                total += 1
+                if not isinstance(params, dict) or not isinstance(params.get("input_filename"), str):
+                    raise ValueError("ImportMDPAModeler must have a string Parameters.input_filename")
+                filename = Path(params["input_filename"]).expanduser()
+                if not filename.name:
+                    raise ValueError("ImportMDPAModeler input_filename must not be empty")
+                has_suffix = filename.suffix.lower() == ".mdpa"
+                mesh_path = filename if has_suffix else filename.with_name(filename.name + ".mdpa")
+                if not mesh_path.is_absolute():
+                    mesh_path = project_dir / mesh_path
+                mesh_path = mesh_path.resolve()
+                if mesh_path == input_mesh or mesh_path == output_mesh:
+                    relevant += 1
+                    if mesh_path == input_mesh and input_mesh != output_mesh:
+                        if filename.is_absolute():
+                            replacement = output_mesh
+                        else:
+                            replacement = Path(os.path.relpath(output_mesh, project_dir))
+                        if not has_suffix:
+                            replacement = replacement.with_suffix("")
+                        params["input_filename"] = str(replacement)
+                        updates += 1
 
             for value in node.values():
                 _walk(value)
@@ -69,7 +92,7 @@ def _retarget_import_mdpa_input_filenames(
                 _walk(item)
 
     _walk(root)
-    return updates
+    return updates, relevant, total
 
 
 def _parse_constraint_groups(cfg: Dict[str, Any]) -> List[Dict[str, List[str]]]:
@@ -161,6 +184,8 @@ def main() -> None:
         from kratos_visualization_tools.mdpa_writer import MdpaWriter
 
     cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(cfg, dict):
+        raise ValueError("Config must be a JSON object")
     base_dir = config_path.parent
 
     project_files = _as_list(cfg.get("project_files"))
@@ -175,13 +200,28 @@ def main() -> None:
 
     mesh_file = Path(mesh_file_value)
     if not mesh_file.is_absolute():
-        mesh_file = (base_dir / mesh_file).resolve()
+        mesh_file = base_dir / mesh_file
+    mesh_file = mesh_file.resolve()
 
     resolved_project_files = _resolve_paths(base_dir, project_files)
 
-    overwrite = bool(cfg.get("overwrite", False)) or args.overwrite
-    search_radius = float(cfg.get("search_radius", 0.05))
-    output_file_name_modifier = "" if overwrite else str(cfg.get("output_prefix", "out_"))
+    overwrite_value = cfg.get("overwrite", False)
+    if not isinstance(overwrite_value, bool):
+        raise ValueError("'overwrite' must be a boolean")
+    overwrite = overwrite_value or args.overwrite
+    radius_value = cfg.get("search_radius", 0.05)
+    if isinstance(radius_value, bool):
+        raise ValueError("'search_radius' must be a finite non-negative number")
+    try:
+        search_radius = float(radius_value)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("'search_radius' must be a finite non-negative number") from error
+    if not math.isfinite(search_radius) or search_radius < 0:
+        raise ValueError("'search_radius' must be a finite non-negative number")
+    output_prefix = cfg.get("output_prefix", "out_")
+    if not overwrite and (not isinstance(output_prefix, str) or not output_prefix):
+        raise ValueError("'output_prefix' must be a non-empty string when overwrite is false")
+    output_file_name_modifier = "" if overwrite else output_prefix
 
     if not mesh_file.exists():
         print(f"[ERROR] Mesh file not found: {mesh_file}")
@@ -191,6 +231,35 @@ def main() -> None:
         if not stage_file.exists():
             print(f"[ERROR] Project parameters file not found: {stage_file}")
             sys.exit(1)
+
+    output_mesh_file = (mesh_file.parent / f"{output_file_name_modifier}{mesh_file.name}").resolve()
+    output_project_files = [
+        (stage_file.parent / f"{output_file_name_modifier}{stage_file.name}").resolve()
+        for stage_file in resolved_project_files
+    ]
+    output_files = [output_mesh_file, *output_project_files]
+    if len(set(output_files)) != len(output_files) or config_path in output_files:
+        raise ValueError("Output paths must be distinct and must not overwrite the config file")
+    for output_file in output_files:
+        if not output_file.parent.is_dir():
+            raise ValueError(f"Output directory does not exist: {output_file.parent}")
+        if not overwrite and output_file.exists():
+            raise FileExistsError(f"Output file already exists: {output_file}")
+
+    projects = []
+    for stage_file, output_stage_file in zip(resolved_project_files, output_project_files):
+        data = json.loads(stage_file.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError(f"Project parameters must be a JSON object: {stage_file}")
+        updated, relevant, total = _retarget_import_mdpa_input_filenames(
+            data, mesh_file, output_mesh_file, stage_file.parent
+        )
+        if total and not relevant:
+            raise ValueError(
+                f"No ImportMDPAModeler in {stage_file} references the input mesh "
+                f"{mesh_file} or output mesh {output_mesh_file}"
+            )
+        projects.append((stage_file, output_stage_file, data, updated))
 
     print("--------------------------------------------------------")
     print("Starting automatic insertion of master-slave constraints")
@@ -220,24 +289,13 @@ def main() -> None:
         )
 
     output_lines = MdpaWriter().write_mesh(mesh)
-    output_mesh_file = mesh_file.parent / f"{output_file_name_modifier}{mesh_file.name}"
-    output_mesh_file.write_text("\n".join(output_lines) + "\n", encoding="utf-8")
-    print(f"The modified mesh has been written to {output_mesh_file}")
-
-    output_input_filename = output_mesh_file.stem
-
-    for stage_file in resolved_project_files:
+    output_projects = []
+    for stage_file, output_stage_file, data, updated_mdpa_refs in projects:
         print(f"\nProcessing project file: {stage_file.name}")
-        data = json.loads(stage_file.read_text(encoding="utf-8-sig"))
-
-        updated_mdpa_refs = _retarget_import_mdpa_input_filenames(
-            data,
-            output_input_filename,
-        )
         if updated_mdpa_refs:
             print(
                 f"  Updated {updated_mdpa_refs} ImportMDPAModeler input_filename "
-                f"reference(s) to '{output_input_filename}'"
+                f"reference(s) to the output mesh"
             )
 
         stages_value = data.get("stages")
@@ -277,8 +335,14 @@ def main() -> None:
                 inserter.insert_constraints_into_parameters(data)
                 print(f"  Group {i}: inserted constraints into single-stage parameters")
 
-        output_stage_file = stage_file.parent / f"{output_file_name_modifier}{stage_file.name}"
-        output_stage_file.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+        output_projects.append((output_stage_file, json.dumps(data, indent=4) + "\n"))
+
+    with output_mesh_file.open("w" if overwrite else "x", encoding="utf-8") as handle:
+        handle.write("\n".join(output_lines) + "\n")
+    print(f"The modified mesh has been written to {output_mesh_file}")
+    for output_stage_file, text in output_projects:
+        with output_stage_file.open("w" if overwrite else "x", encoding="utf-8") as handle:
+            handle.write(text)
         print(f"The modified project parameters have been written to {output_stage_file}")
 
     print("Done!")

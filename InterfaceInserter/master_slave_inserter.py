@@ -7,6 +7,14 @@ from itertools import chain, product
 class MasterSlaveInserter:
 
     def __init__(self, search_radius=0.05):
+        if isinstance(search_radius, bool):
+            raise ValueError("search_radius must be a finite non-negative number")
+        try:
+            search_radius = float(search_radius)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("search_radius must be a finite non-negative number") from error
+        if not math.isfinite(search_radius) or search_radius < 0:
+            raise ValueError("search_radius must be a finite non-negative number")
         self.search_radius = search_radius
 
     def create_master_slave_model_parts(

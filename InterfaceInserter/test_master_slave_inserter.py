@@ -251,7 +251,7 @@ class MasterSlaveInserterTest(unittest.TestCase):
         mesh.AddSubModelPart("master", nodes=master_ids)
         mesh.AddSubModelPart("slave", nodes=slave_ids)
 
-        for radius in (0.1, -0.1, 0.0, 1e-200):
+        for radius in (0.1, 0.0, 1e-200):
             with self.subTest(radius=radius):
                 expected_master, expected_slave = set(), set()
                 for master_id in set(master_ids) - set(slave_ids):
@@ -270,6 +270,11 @@ class MasterSlaveInserterTest(unittest.TestCase):
                     mesh, [mesh.GetSubModelPart("master")], [mesh.GetSubModelPart("slave")]
                 )
                 self.assertEqual((set(actual[0]), set(actual[1])), (expected_master, expected_slave))
+
+    def test_invalid_search_radius_is_rejected(self):
+        for radius in (-0.1, float("nan"), float("inf"), True):
+            with self.subTest(radius=radius), self.assertRaisesRegex(ValueError, "search_radius"):
+                MasterSlaveInserter(radius)
 
     def test_spatial_search_handles_extreme_coordinates_and_zero_radius(self):
         mesh = Mesh()

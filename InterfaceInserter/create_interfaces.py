@@ -41,10 +41,6 @@ _SRC_DIR = _MODULE_DIR.parent / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from interface_sorter import (
-    sort_interface_element_2_plus_2N,
-    sort_interface_element_3_plus_3N,
-)
 from kratos_visualization_tools.mdpa_reader import MdpaReader
 from kratos_visualization_tools.mdpa_writer import MdpaWriter
 
@@ -441,6 +437,9 @@ def _create_3plus3_interface_elements_from_wall(
         if not all(node_id in node_pairs for node_id in wall_nodes):
             continue
 
+        if (mesh.GetNode(wall_nodes[0]).y > mesh.GetNode(wall_nodes[1]).y) == ascending:
+            wall_nodes[0], wall_nodes[1] = wall_nodes[1], wall_nodes[0]
+
         soil_nodes = [node_pairs[node_id] for node_id in wall_nodes]
 
         interface_nodes = wall_nodes + soil_nodes
@@ -454,12 +453,6 @@ def _create_3plus3_interface_elements_from_wall(
         )
         iface_elem_ids.append(start_element_id)
         start_element_id += 1
-
-    # Sort interface elements by y-coordinate
-    if iface_elem_ids:
-        sort_interface_element_3_plus_3N(
-            mesh, interface_element_type, iface_elem_ids, ascending
-        )
 
     return iface_elem_ids
 
@@ -488,6 +481,9 @@ def _create_2plus2_interface_elements_from_wall(
         if not all(node_id in node_pairs for node_id in wall_nodes):
             continue
 
+        if (mesh.GetNode(wall_nodes[0]).y > mesh.GetNode(wall_nodes[1]).y) == ascending:
+            wall_nodes[0], wall_nodes[1] = wall_nodes[1], wall_nodes[0]
+
         soil_nodes = [node_pairs[node_id] for node_id in wall_nodes]
 
         interface_nodes = wall_nodes + soil_nodes
@@ -501,12 +497,6 @@ def _create_2plus2_interface_elements_from_wall(
         )
         iface_elem_ids.append(start_element_id)
         start_element_id += 1
-
-    # Sort interface elements by y-coordinate
-    if iface_elem_ids:
-        sort_interface_element_2_plus_2N(
-            mesh, interface_element_type, iface_elem_ids, ascending
-        )
 
     return iface_elem_ids
 

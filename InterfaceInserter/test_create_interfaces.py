@@ -1,11 +1,46 @@
 import json
 import unittest
 
-from create_interfaces import _partition_shared_nodes_for_duplication, insert_interfaces
+from create_interfaces import (
+    _create_2plus2_interface_elements_from_wall,
+    _create_3plus3_interface_elements_from_wall,
+    _partition_shared_nodes_for_duplication,
+    insert_interfaces,
+)
 from kratos_visualization_tools.mesh import Element, Mesh, Node
 
 
 class TestCreateInterfaces(unittest.TestCase):
+    def test_interface_order_follows_wall_direction(self):
+        cases = [
+            (2.0, [1, 2], True, [1, 2]),
+            (2.0, [2, 1], True, [1, 2]),
+            (2.0, [1, 2], False, [2, 1]),
+            (2.0, [2, 1], False, [2, 1]),
+            (0.0, [1, 2], True, [1, 2]),
+            (0.0, [1, 2], False, [2, 1]),
+        ]
+        for quadratic in (False, True):
+            for y2, endpoints, ascending, expected_endpoints in cases:
+                with self.subTest(quadratic=quadratic, endpoints=endpoints,
+                                  ascending=ascending, y2=y2):
+                    mesh = Mesh()
+                    mesh.AddNode(1, 0.0, 0.0, 0.0)
+                    mesh.AddNode(2, 2.0, y2, 0.0)
+                    mesh.AddNode(3, 1.0, y2 / 2, 0.0)
+                    pairs = {node: mesh.CopyNode(node) for node in (1, 2, 3)}
+                    wall_nodes = endpoints + ([3] if quadratic else [])
+                    mesh.AddElement(1, 7, wall_nodes, "Wall", "Line")
+                    create = (_create_3plus3_interface_elements_from_wall if quadratic
+                              else _create_2plus2_interface_elements_from_wall)
+                    self.assertEqual(create(mesh, [1], pairs, 2, ascending), [2])
+                    ordered = expected_endpoints + ([3] if quadratic else [])
+                    self.assertEqual(
+                        mesh.GetElement(2).nodes,
+                        ordered + [pairs[node] for node in ordered],
+                    )
+                    self.assertEqual(mesh.GetElement(1).nodes, wall_nodes)
+
     def test_element_lookup_follows_group_order_with_duplicate_ids(self):
         mesh = Mesh()
         mesh.AddElement(1, 1, [1, 2], "First", "Line")

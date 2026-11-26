@@ -954,13 +954,16 @@ def _soil_element_name(entity_dim: int, node_count: int, family: str) -> str:
 
 
 def _map_quad_conn_to_ccw(conn: list[int]) -> list[int]:
-    """Flip a quad connectivity to CCW while preserving CCCCMMMM layout."""
+    """Flip a quad connectivity to CCW while preserving edge and center nodes."""
     if len(conn) == 4:
         n0, n1, n2, n3 = conn
         return [n0, n3, n2, n1]
     if len(conn) == 8:
         n0, n1, n2, n3, m01, m12, m23, m30 = conn
         return [n0, n3, n2, n1, m30, m23, m12, m01]
+    if len(conn) == 9:
+        n0, n1, n2, n3, m01, m12, m23, m30, center = conn
+        return [n0, n3, n2, n1, m30, m23, m12, m01, center]
     return list(conn)
 
 
@@ -994,7 +997,7 @@ def _orient_elements_for_output(
                     elif len(rec_conn) == 6:
                         n0, n1, n2, m0, m1, m2 = rec_conn[0:6]
                         out_conn = [n0, n2, n1, m2, m1, m0]
-                    elif len(rec_conn) in (4, 8):
+                    elif len(rec_conn) in (4, 8, 9):
                         out_conn = _map_quad_conn_to_ccw(rec_conn)
         except Exception:
             out_conn = list(rec_conn)
@@ -1325,6 +1328,12 @@ def _write_mdpa(
             )
             if kr_name is None:
                 kr_name = _soil_element_name(e.entity_dim, nn, soil_element_family)
+            declared_nodes = _declared_node_count(kr_name)
+            if e.entity_dim == 2 and nn == 9 and declared_nodes is not None and declared_nodes != nn:
+                raise ValueError(
+                    f"Element {e.eid} has 9 nodes but configured type '{kr_name}' "
+                    f"declares {declared_nodes}"
+                )
         elif e.entity_dim == 1:
             kr_name = _resolve_element_name_from_config(
                 e,
@@ -1448,6 +1457,7 @@ def convert(
     fix_condition_orientation: bool = False,
     fail_on_orientation_issues: bool = False,
     max_orientation_report: int = 50,
+    keep_quad9: bool = False,
 ) -> None:
     config = _load_conversion_config(config_path)
     sections = _read_sections(msh_path)
@@ -1471,8 +1481,8 @@ def convert(
     _validate_config_physical_name_references(config, physical_names, model_dimension)
     conditions = _normalize_condition_line3_order(conditions, config)
 
-    # Convert quadratic Lagrangian  quads to quadratic serendipity quads: CCCCMMMMC -> CCCCMMMM.
-    elements, _removed_center_nodes = _convert_quad9_to_quad8(elements)
+    if not keep_quad9:
+        elements, _removed_center_nodes = _convert_quad9_to_quad8(elements)
 
     node_only_boundary_tags = _get_node_only_boundary_tags(config, physical_names)
     node_only_boundary_nodes_by_phys: dict[int, set[int]] = {}
@@ -1592,6 +1602,11 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--keep-quad9",
+        action="store_true",
+        help="Keep 9-node quadrilaterals instead of converting them to 8-node quadrilaterals.",
+    )
+    parser.add_argument(
         "--check-condition-orientation",
         action="store_true",
         help=(
@@ -1640,6 +1655,7 @@ def main() -> None:
         fix_condition_orientation=args.fix_condition_orientation,
         fail_on_orientation_issues=args.fail_on_orientation_issues,
         max_orientation_report=args.max_orientation_report,
+        keep_quad9=args.keep_quad9,
     )
     print(f"Wrote: {out_path}")
 

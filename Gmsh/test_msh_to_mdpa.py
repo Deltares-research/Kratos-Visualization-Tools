@@ -18,11 +18,13 @@ tests for the msh_to_mdpa conversion function.
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from MiscellaneousTools.Gmsh.msh_to_mdpa import (
+from Gmsh.msh_to_mdpa import (
     ElemRecord,
     _apply_line_orientations,
     _check_and_optionally_fix_condition_orientation,
@@ -214,8 +216,7 @@ def test_numeric_physical_tag_mappings_are_rejected(tmp_path, section, tag):
         convert(write_mesh(tmp_path), tmp_path / "output.mdpa", config_path=config_path)
 
 
-def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
-    # Replace the simple fixture with a quadratic quad to exercise center-node removal.
+def write_quad9_mesh(tmp_path, clockwise=False):
     mesh = write_mesh(tmp_path)
     mesh_text = mesh.read_text(encoding="utf-8")
     linear_node_block = "1 4 1 4\n" "2 1 0 4\n" "1 2 3 4\n" "0 0 0 1 0 0 1 1 0 0 1 0"
@@ -228,13 +229,19 @@ def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
         "0.5 0.5 0"
     )
     mesh_text = mesh_text.replace(linear_node_block, quadratic_node_block)
-    linear_element_block = "3 1 2 3 4"
-    quadratic_element_block = "3 1 2 3 4 5 6 7 8 9"
+    linear_element_block = "2 1 3 1\n3 1 2 3 4"
+    connectivity = "1 4 3 2 8 7 6 5 9" if clockwise else "1 2 3 4 5 6 7 8 9"
+    quadratic_element_block = f"2 1 10 1\n3 {connectivity}"
     mesh_text = mesh_text.replace(
         linear_element_block,
         quadratic_element_block,
     )
     mesh.write_text(mesh_text, encoding="utf-8")
+    return mesh
+
+
+def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
+    mesh = write_quad9_mesh(tmp_path)
     output_path = tmp_path / "output.mdpa"
 
     convert(mesh, output_path)
@@ -243,6 +250,50 @@ def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
     assert "Begin Elements SmallStrainUPwDiffOrderElement2D8N" in output
     assert "  3 0 1 2 3 4 5 6 7 8" in output
     assert "  9 " not in output
+
+
+@pytest.mark.parametrize("clockwise", [False, True])
+def test_cli_keep_quad9_preserves_center_and_orients_elements(tmp_path, clockwise):
+    mesh = write_quad9_mesh(tmp_path, clockwise=clockwise)
+    output_path = tmp_path / "kept.mdpa"
+    script = Path(__file__).with_name("msh_to_mdpa.py")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(script), str(mesh), str(output_path),
+         "--keep-quad9", "--fix-condition-orientation"],
+        cwd=tmp_path, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    output = output_path.read_text(encoding="utf-8")
+    assert "Begin Elements SmallStrainUPwDiffOrderElement2D9N" in output
+    assert "  3 0 1 2 3 4 5 6 7 8 9\n" in output
+    assert "  9 0.5 0.5 0.0\n" in output
+    assert "  1 0 1 2\n" in output
+    domain = output.split("Begin SubModelPart domain", 1)[1].split("End SubModelPart", 1)[0]
+    assert re.search(r"^\s+9$", domain, re.MULTILINE)
+
+
+def test_keep_quad9_rejects_an_explicit_eight_node_element_name(tmp_path):
+    mesh = write_quad9_mesh(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "elements": {"default": "SmallStrainUPwDiffOrderElement2D8N"}
+    }), encoding="utf-8")
+    output = tmp_path / "output.mdpa"
+
+    with pytest.raises(ValueError, match="has 9 nodes.*declares 8"):
+        convert(mesh, output, config_path=config, keep_quad9=True)
+    assert not output.exists()
+
+
+def test_keep_quad9_does_not_change_other_elements(tmp_path):
+    mesh = write_mesh(tmp_path)
+    default_output = tmp_path / "default.mdpa"
+    keep_output = tmp_path / "keep.mdpa"
+
+    convert(mesh, default_output)
+    convert(mesh, keep_output, keep_quad9=True)
+
+    assert default_output.read_bytes() == keep_output.read_bytes()
 
 
 @pytest.mark.parametrize(

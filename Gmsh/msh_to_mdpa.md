@@ -34,7 +34,7 @@ The converter reads the Gmsh sections it needs from the mesh file:
 In addition it
 - re-orders nodes of a 2D element of it has a negative area,
 - fixes corner-midside-corner order to corner-corner-midside for conditions,
-- converts 9-node quad into 8-node quad,
+- converts 9-node quads into 8-node quads by default, with an option to keep them,
 - checks condition orientation and flips if it is requested by the user,
 - makes the node order of line elements and conditions consistent per physical group and, if configured, aligns their average normal with a direction or point (see [Line orientation](#line-orientation)).
 
@@ -56,7 +56,7 @@ It then writes a Kratos `.mdpa` file containing:
 ## Command line usage
 
 ```bash
-python msh_to_mdpa.py [input_msh] [output_mdpa] [--soil-element-family ...] [--config-json ...]
+python msh_to_mdpa.py [input_msh] [output_mdpa] [--soil-element-family ...] [--config-json ...] [--keep-quad9]
 ```
 
 ### Arguments
@@ -67,6 +67,10 @@ python msh_to_mdpa.py [input_msh] [output_mdpa] [--soil-element-family ...] [--c
   - `small_strain_diff_order` produces `SmallStrainUPwDiffOrderElement...`
   - `upw_small_strain` produces `UPwSmallStrainElement...`
 - `--config-json`: optional JSON configuration file
+- `--keep-quad9`: retain 2D 9-node quadrilaterals and their center nodes; without
+  this option they are converted to 8-node quadrilaterals. Ensure any explicit
+  element-name overrides in the JSON support 9-node connectivity. Names ending
+  in a conflicting node count (such as `2D8N`) are rejected.
 - `--check-condition-orientation` and `--fix-condition-orientation` are condition-orientation checking runs unconditionally and may print a summary even when the user did not request it. 
   - `--fail-on-orientation-issues` and `--max-orientation-report` are extra options for the orientation management.
 

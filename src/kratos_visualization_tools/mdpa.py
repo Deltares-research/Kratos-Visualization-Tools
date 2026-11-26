@@ -6,6 +6,8 @@ from itertools import product
 
 import numpy as np
 
+from .mdpa_parsing import _parse_mdpa_lines
+
 
 class GeometryType(Enum):
     LINE_2D3 = "Line2D3"
@@ -425,123 +427,8 @@ def _separated_coordinates(nodes, normals, gap):
 
 def parse_mdpa(mdpa_path, include_connections=False):
     """Parse Kratos .mdpa nodes, SubModelParts, and optional mesh connections."""
-    nodes = {}  # id -> (x,y,z)
-    submodel_nodes = defaultdict(set)  # name -> set(node_ids)
-    connections = []
-    entity_records = []
-    entity_submodels = defaultdict(set)
-
-    current_sub = None
-    in_nodes = False
-    in_sub_nodes = False
-    in_sub_entities = None
-    current_entity_block = None
-    current_entity_type = None
-
-    with open(mdpa_path, 'r', encoding='utf-8') as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith('//'):
-                continue
-            line_lower = line.lower()
-            
-            # Main model nodes block
-            if line_lower.startswith('begin nodes'):
-                in_nodes = True
-                continue
-            if line_lower.startswith('end nodes'):
-                in_nodes = False
-                continue
-
-            if in_nodes:
-                parts = line.split()
-                if len(parts) >= 4:
-                    try:
-                        nid = int(parts[0])
-                        x, y, z = map(float, parts[1:4])
-                        nodes[nid] = (x, y, z)
-                    except ValueError:
-                        pass
-                continue
-
-            if line_lower.startswith('begin elements'):
-                current_entity_block = 'Elements'
-                current_entity_type = line.split()[2]
-                continue
-            if line_lower.startswith('begin conditions'):
-                current_entity_block = 'Conditions'
-                current_entity_type = line.split()[2]
-                continue
-            if line_lower.startswith('end elements') or line_lower.startswith('end conditions'):
-                current_entity_block = None
-                current_entity_type = None
-                continue
-
-            if current_entity_block:
-                parts = line.split()
-                if len(parts) >= 4:
-                    try:
-                        node_ids = tuple(int(value) for value in parts[2:])
-                    except ValueError:
-                        node_ids = ()
-                    if node_ids:
-                        connections.append((current_entity_type, node_ids))
-                        entity_records.append(
-                            (current_entity_block, current_entity_type,
-                             int(parts[0]), node_ids)
-                        )
-                continue
-
-            # SubModelPart block - must distinguish from SubModelPartNodes
-            if line_lower.startswith('begin submodelpart '):
-                parts = line.split()
-                if len(parts) >= 3:
-                    current_sub = ' '.join(parts[2:]).split('//', 1)[0].rstrip()
-                else:
-                    current_sub = 'Unnamed'
-                in_sub_nodes = False
-                in_sub_entities = None
-                continue
-
-            # SubModelPartNodes block (within a SubModelPart)
-            if current_sub and line_lower.startswith('begin submodelpartnodes'):
-                in_sub_nodes = True
-                continue
-            if line_lower.startswith('end submodelpartnodes'):
-                in_sub_nodes = False
-                continue
-
-            if current_sub and line_lower.startswith('begin submodelpartelements'):
-                in_sub_entities = 'Elements'
-                continue
-            if current_sub and line_lower.startswith('begin submodelpartconditions'):
-                in_sub_entities = 'Conditions'
-                continue
-            if line_lower.startswith('end submodelpartelements') or line_lower.startswith('end submodelpartconditions'):
-                in_sub_entities = None
-                continue
-
-            # Inside SubModelPartNodes: each line is one node ID
-            if in_sub_nodes and current_sub:
-                try:
-                    nid = int(line)
-                    submodel_nodes[current_sub].add(nid)
-                except ValueError:
-                    pass
-
-            if in_sub_entities and current_sub:
-                try:
-                    entity_id = int(line.split()[0])
-                    entity_submodels[(in_sub_entities, entity_id)].add(current_sub)
-                except (IndexError, ValueError):
-                    pass
-
-            if line_lower.split('//', 1)[0].strip() == 'end submodelpart':
-                current_sub = None
-                in_sub_nodes = False
-                in_sub_entities = None
-                continue
-
+    with open(mdpa_path, 'r', encoding='utf-8') as handle:
+        result = _parse_mdpa_lines(handle)
     if include_connections:
-        return nodes, submodel_nodes, connections, entity_submodels, entity_records
-    return nodes, submodel_nodes
+        return result
+    return result[:2]

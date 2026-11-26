@@ -29,6 +29,15 @@ class TestMdpaEntryPoints(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertIs(getattr(legacy, name), getattr(module, name))
         self.assertIs(tools.visualize_mdpa, visualization.visualize_mdpa)
+        for module, names in (
+            (mdpa, ("ParsedMdpa", "parse_mdpa", "parse_mdpa_data")),
+            (project, ("find_mdpa_from_project", "parse_project_parameters")),
+        ):
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIs(getattr(tools, name), getattr(module, name))
+        with self.assertRaises(AttributeError):
+            getattr(tools, "missing_export")
 
     def test_legacy_patches_propagate_and_restore(self):
         original_parser = project.parse_project_parameters

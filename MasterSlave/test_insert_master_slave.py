@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -192,10 +193,13 @@ class RunnerSafetyTest(unittest.TestCase):
     def test_overwrite_with_invalid_project_preserves_input_mesh(self):
         original_mesh = self.mesh.read_text(encoding="utf-8")
         self.project.write_text("{", encoding="utf-8")
+        output = self.directory / "out_mesh.mdpa"
+        output.write_text("existing", encoding="utf-8")
         result = self.run_script("--overwrite")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.mesh.read_text(encoding="utf-8"), original_mesh)
         self.assertEqual(self.project.read_text(encoding="utf-8"), "{")
+        self.assertEqual(output.read_text(encoding="utf-8"), "existing")
 
     def test_invalid_stage_processing_does_not_write_outputs(self):
         self.project.write_text(json.dumps({
@@ -268,8 +272,36 @@ class RunnerSafetyTest(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_overwrite_flag_still_updates_originals(self):
+    def test_overwrite_flag_replaces_prefixed_outputs_and_preserves_inputs(self):
+        original_mesh = self.mesh.read_text(encoding="utf-8")
+        original_project = self.project.read_text(encoding="utf-8")
+        output_mesh = self.directory / "out_mesh.mdpa"
+        output_project = self.directory / "out_project.json"
+        output_mesh.write_text("old mesh", encoding="utf-8")
+        output_project.write_text("old project", encoding="utf-8")
         result = self.run_script("--overwrite")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Master_side_1", output_mesh.read_text(encoding="utf-8"))
+        output = json.loads(output_project.read_text(encoding="utf-8"))
+        self.assertEqual(output["modelers"][0]["Parameters"]["input_filename"], "out_mesh")
+        self.assertEqual(self.mesh.read_text(encoding="utf-8"), original_mesh)
+        self.assertEqual(self.project.read_text(encoding="utf-8"), original_project)
+
+    def test_json_overwrite_still_updates_originals(self):
+        self.config["overwrite"] = True
+        result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Master_side_1", self.mesh.read_text(encoding="utf-8"))
         self.assertFalse((self.directory / "out_mesh.mdpa").exists())
+
+    def test_prefixed_output_cannot_alias_input_even_with_overwrite_flag(self):
+        self.config["output_prefix"] = ".." + os.sep
+        self.config["mesh_file"] = str(Path("case") / "mesh.mdpa")
+        self.config["project_files"] = ["mesh.mdpa"]
+        (self.directory / "case").mkdir()
+        original_mesh = self.mesh.read_text(encoding="utf-8")
+        (self.directory / "case" / "mesh.mdpa").write_text(original_mesh, encoding="utf-8")
+        result = self.run_script("--overwrite")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not overwrite input files", result.stderr)
+        self.assertEqual(self.mesh.read_text(encoding="utf-8"), original_mesh)

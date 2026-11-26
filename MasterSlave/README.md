@@ -37,9 +37,9 @@ units. Shared node IDs are excluded; only distinct nodes within the radius are
 considered. Choose the radius carefully and inspect the resulting SubModelParts.
 
 By default, output filenames use a non-empty `output_prefix` (default `out_`).
-The command refuses to overwrite existing prefixed output files; use a different
-prefix or remove the old outputs first. Set the JSON boolean `overwrite` to
-`true` or pass `--overwrite` to replace the input files.
+The command refuses to overwrite existing prefixed output files unless
+`--overwrite` is passed. Set the JSON boolean `overwrite` to `true` to replace
+the input files instead of writing prefixed outputs.
 
 The runner updates only MDPA modelers referencing the input mesh; references to
 unrelated meshes are left unchanged. Relative modeler paths are resolved

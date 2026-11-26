@@ -160,7 +160,7 @@ def main() -> None:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Override JSON 'overwrite' and force writing to original file names",
+        help="Replace existing output files",
     )
     args = parser.parse_args()
 
@@ -208,7 +208,8 @@ def main() -> None:
     overwrite_value = cfg.get("overwrite", False)
     if not isinstance(overwrite_value, bool):
         raise ValueError("'overwrite' must be a boolean")
-    overwrite = overwrite_value or args.overwrite
+    overwrite = overwrite_value
+    replace_outputs = overwrite or args.overwrite
     radius_value = cfg.get("search_radius", 0.05)
     if isinstance(radius_value, bool):
         raise ValueError("'search_radius' must be a finite non-negative number")
@@ -240,10 +241,12 @@ def main() -> None:
     output_files = [output_mesh_file, *output_project_files]
     if len(set(output_files)) != len(output_files) or config_path in output_files:
         raise ValueError("Output paths must be distinct and must not overwrite the config file")
+    if not overwrite and set(output_files) & {mesh_file, *resolved_project_files}:
+        raise ValueError("Prefixed output paths must not overwrite input files")
     for output_file in output_files:
         if not output_file.parent.is_dir():
             raise ValueError(f"Output directory does not exist: {output_file.parent}")
-        if not overwrite and output_file.exists():
+        if not replace_outputs and output_file.exists():
             raise FileExistsError(f"Output file already exists: {output_file}")
 
     projects = []
@@ -337,11 +340,11 @@ def main() -> None:
 
         output_projects.append((output_stage_file, json.dumps(data, indent=4) + "\n"))
 
-    with output_mesh_file.open("w" if overwrite else "x", encoding="utf-8") as handle:
+    with output_mesh_file.open("w" if replace_outputs else "x", encoding="utf-8") as handle:
         handle.write("\n".join(output_lines) + "\n")
     print(f"The modified mesh has been written to {output_mesh_file}")
     for output_stage_file, text in output_projects:
-        with output_stage_file.open("w" if overwrite else "x", encoding="utf-8") as handle:
+        with output_stage_file.open("w" if replace_outputs else "x", encoding="utf-8") as handle:
             handle.write(text)
         print(f"The modified project parameters have been written to {output_stage_file}")
 

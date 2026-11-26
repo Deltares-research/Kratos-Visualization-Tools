@@ -252,6 +252,21 @@ def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
     assert "  9 " not in output
 
 
+def test_standalone_cli_default_matches_package_conversion(tmp_path):
+    mesh = write_quad9_mesh(tmp_path)
+    package_output = tmp_path / "package.mdpa"
+    standalone_output = tmp_path / "standalone.mdpa"
+    convert(mesh, package_output)
+
+    script = Path(__file__).with_name("msh_to_mdpa.py")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(script), str(mesh), str(standalone_output)],
+        cwd=tmp_path, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert standalone_output.read_bytes() == package_output.read_bytes()
+
+
 @pytest.mark.parametrize("clockwise", [False, True])
 def test_cli_keep_quad9_preserves_center_and_orients_elements(tmp_path, clockwise):
     mesh = write_quad9_mesh(tmp_path, clockwise=clockwise)

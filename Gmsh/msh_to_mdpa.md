@@ -15,6 +15,11 @@ Please perform independent review, validation, and testing before use.
 
 `msh_to_mdpa.py` converts a Gmsh v4.x ASCII `.msh` mesh into a Kratos `.mdpa` file. A detailed description of the mesh format is given in the [Gmsh MSH file format documentation](https://gmsh.info/doc/texinfo/#MSH-file-format).
 
+The CLI and Python `convert` entry point remain in `msh_to_mdpa.py`. The
+`msh_parser.py`, `orientation.py`, `conversion_config.py`, and `mdpa_writer.py`
+modules implement parsing, orientation, configuration, and output respectively;
+keep these files and `__init__.py` together when copying the converter.
+
 The script is intended for 2D (and 3D, not checked yet) meshes and saves the mesh structure in a Kratos mdpa format:
 
 - Gmsh line elements become Kratos `Conditions`

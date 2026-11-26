@@ -60,6 +60,8 @@ Legacy scripts and their documentation remain at the repository root.
 - [`visualize_mdpa_project.py`](./visualize_mdpa_project.md) — interactively explore MDPA SubModelParts and, using project/stage JSON, their (de)activation and references in solver domain lists, processes, operations etc.
 - [`visualize_gid_results.py`](./visualize_gid_results.md) — visualize Kratos results stored in GiD `.post.msh` and `.post.res` files
 - [`plot_saved_results.py`](./plot_saved_results.md) — plot results saved in JSON and CSV files; also plots profiles extracted by `visualize_gid_results.py`
+- [`Interface/create_interfaces.py`](./Interface/README.md) — create interface elements in an MDPA mesh.
+- [`MasterSlave/insert_master_slave.py`](./MasterSlave/README.md) — create master/slave SubModelParts and constraint processes.
 
 The tools are organized under `src/kratos_visualization_tools/`:
 `mdpa.py` parses mesh data, `project.py` reads project parameters,

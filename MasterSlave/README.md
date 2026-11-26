@@ -1,28 +1,14 @@
-# Interface and constraint creation
-
-Create interface elements using an input MDPA mesh and a JSON wall configuration:
-
-```text
-python create_interfaces.py input.mdpa interface_config.json --output output.mdpa
-```
-
-The script uses the shared MDPA parser and mesh model in
-`src/kratos_visualization_tools`, without needing the FEA-Tools repository or
-the visualization dependencies. See the example configuration at the top of
-`create_interfaces.py`.
-
-The interface creator does not support nested SubModelParts. It writes nodes,
-elements, conditions, tables, properties and their supported SubModelPart
-memberships. Nonempty unsupported MDPA data blocks are rejected rather than
-discarded.
-
-## Master-slave constraints
+# Master-slave constraints
 
 Create master/slave SubModelParts and add constraint processes to project files:
 
 ```text
 python insert_master_slave.py master_slave_constraints_input.json
 ```
+
+The script uses the shared MDPA parser and mesh model in
+`src/kratos_visualization_tools`, without needing the FEA-Tools repository or
+the visualization dependencies.
 
 The JSON specifies `mesh_file`, `project_files`, `search_radius`, and either
 `master_model_parts`/`slave_model_parts` or a `constraint_groups` list. Each
@@ -63,11 +49,14 @@ without MDPA modelers are not checked for mesh references. Configuration and
 all project files are read and processed before output files are written;
 an I/O failure during writing can still leave partial outputs.
 
+The shared MDPA reader does not support nested SubModelParts, and rejects
+nonempty unsupported MDPA data blocks instead of discarding them.
+
 The optional `--module-dir` selects custom inserter, reader and writer modules;
 it is not needed for standalone use.
 
 Run the included tests from the project root with:
 
 ```text
-python -m unittest discover -s InterfaceInserter
+python -m unittest discover -s MasterSlave
 ```

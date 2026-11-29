@@ -95,6 +95,13 @@ def parse_post_msh(msh_path: Path):
                     if len(nodes) in (3, 6, 10):
                         n0, n1, n2 = nodes[0], nodes[1], nodes[2]
                         triangles.append((n0, n1, n2))
+                    elif elem_type == "quadrilateral" and len(nodes) == 8:
+                        triangles.extend(
+                            (nodes[i], nodes[4 + i], nodes[4 + (i - 1) % 4])
+                            for i in range(4)
+                        )
+                        triangles.extend(((nodes[4], nodes[5], nodes[6]),
+                                          (nodes[4], nodes[6], nodes[7])))
                     elif elem_type == "quadrilateral" and len(nodes) == 9:
                         boundary = (nodes[0], nodes[4], nodes[1], nodes[5],
                                     nodes[2], nodes[6], nodes[3], nodes[7])

@@ -158,8 +158,8 @@ The script accepts a base path, a mesh path or a result path. It recognizes thes
 | `case.post.res` | `case.post.msh` and `case.post.res` |
 
 Mesh blocks with `Triangle` and `Quadrilateral` elements are used for the surface plot.
-Nine-node quadrilaterals use their corner, midside, and center nodes in a piecewise
-linear triangulation, including for profile sampling.
+Eight- and nine-node quadrilaterals use all their nodes in a piecewise linear
+triangulation, including for profile sampling.
 `Linear` mesh blocks are used to detect vertical profile lines and to locate line-based
 Gauss-point results.
 

@@ -26,6 +26,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 import numpy as np
 
@@ -178,10 +179,22 @@ End SubModelPart
 1 0.0 0.0 0.0
 2 1.0 0.0 0.0
 3 0.0 1.0 0.0
+4 2.0 0.0 0.0
+5 3.0 0.0 0.0
+6 3.0 1.0 0.0
+7 2.0 1.0 0.0
+8 2.5 0.0 0.0
+9 3.0 0.5 0.0
+10 2.5 1.0 0.0
+11 2.0 0.5 0.0
+12 2.5 0.5 0.0
 End Nodes
 
 Begin Elements Element2D3N
 1 0 1 2 3
+End Elements
+Begin Elements SmallStrainUPwDiffOrderElement2D9N
+3 0 4 5 6 7 8 9 10 11 12
 End Elements
 
 Begin Conditions LineCondition2D2N
@@ -193,6 +206,15 @@ Begin SubModelPart Domain
     1
     2
     3
+    4
+    5
+    6
+    7
+    8
+    9
+    10
+    11
+    12
   End SubModelPartNodes
 End SubModelPart
 """
@@ -230,19 +252,40 @@ End SubModelPart
 
             self.assertEqual(0, len(ax.lines))
             mesh_button.click()
-            self.assertEqual(2, len(ax.lines))
-            self.assertTrue(all(line.get_color() == "black" for line in ax.lines))
+            mesh = next(collection for collection in ax.collections
+                        if isinstance(collection, LineCollection))
+            self.assertEqual(3, len(mesh.get_segments()))
+            np.testing.assert_allclose(mesh.get_colors(), [[0, 0, 0, 1]])
             self.assertEqual(
-                {(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)},
+                {(0.0, 0.0), (1.0, 0.0), (0.0, 1.0),
+                 (2.0, 0.0), (3.0, 0.0), (3.0, 1.0), (2.0, 1.0),
+                 (2.5, 0.0), (3.0, 0.5), (2.5, 1.0), (2.0, 0.5)},
                 {
                     tuple(point)
-                    for line in ax.lines
-                    for point in line.get_xydata()
+                    for segment in mesh.get_segments()
+                    for point in segment
                 },
             )
 
+            ax.set_xlim(2.2, 2.8)
+            ax.set_ylim(0.2, 0.8)
+            self.assertEqual(1, len(mesh.get_segments()))
+            np.testing.assert_allclose(
+                mesh.get_segments()[0],
+                [(2, 0), (2.5, 0), (3, 0), (3, 0.5), (3, 1),
+                 (2.5, 1), (2, 1), (2, 0.5), (2, 0)],
+            )
+            with patch("kratos_visualization_tools.visualization._connection_paths",
+                       side_effect=AssertionError("Viewport changes must reuse topology")):
+                ax.set_xlim(20, 21)
+                self.assertEqual(0, len(mesh.get_segments()))
+                ax.set_xlim(3.1, -0.1)
+                ax.set_ylim(1.1, -0.1)
+                self.assertEqual(3, len(mesh.get_segments()))
+
             mesh_button.click()
             self.assertEqual(0, len(ax.lines))
+            self.assertNotIn(mesh, ax.collections)
 
     def test_visualize_mdpa_draw_normals_button_draws_visible_boundary_normals(self):
                 with tempfile.TemporaryDirectory() as tmp_dir:

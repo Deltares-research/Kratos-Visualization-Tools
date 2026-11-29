@@ -100,7 +100,8 @@ def _connection_paths(entity_type, node_ids):
     if '2d6n' in type_name and len(node_ids) == 6:
         return [(node_ids[0], node_ids[3], node_ids[1],
                  node_ids[4], node_ids[2], node_ids[5], node_ids[0])]
-    if '2d8n' in type_name and len(node_ids) == 8:
+    if (('2d8n' in type_name and len(node_ids) == 8)
+            or ('2d9n' in type_name and len(node_ids) == 9)):
         return [(node_ids[0], node_ids[4], node_ids[1],
                  node_ids[5], node_ids[2], node_ids[6],
                  node_ids[3], node_ids[7], node_ids[0])]
@@ -251,7 +252,7 @@ def _build_face_separation(parsed, constraint_relations=(), tolerance=1.0e-8,
                 if '2d6n' in neighbor[1].lower() or ('2d3n' in neighbor[1].lower() and len(neighbor[3]) == 3):
                     if 'line' not in neighbor[1].lower() and 'beam' not in neighbor[1].lower():
                         centers.append(np.mean([parsed.nodes[node][:2] for node in neighbor[3][:3]], axis=0))
-                elif any(name in neighbor[1].lower() for name in ('2d4n', '2d8n')):
+                elif any(name in neighbor[1].lower() for name in ('2d4n', '2d8n', '2d9n')):
                     centers.append(np.mean([parsed.nodes[node][:2] for node in neighbor[3][:4]], axis=0))
             if centers and np.dot(np.mean(centers, axis=0) - parsed.nodes[duplicate][:2], direction) < 0:
                 direction = -direction
@@ -376,7 +377,7 @@ def _build_face_separation(parsed, constraint_relations=(), tolerance=1.0e-8,
         is_interface = '2plus2n' in type_name or '3plus3n' in type_name
         if is_interface and visible_interfaces is not None and (block, entity_id) not in visible_interfaces:
             continue
-        is_quadratic = any(name in type_name for name in ('3plus3n', '2d6n', '2d8n'))
+        is_quadratic = any(name in type_name for name in ('3plus3n', '2d6n', '2d8n', '2d9n'))
         is_quadratic_line = len(node_ids) == 3 and (
             any(name in type_name for name in ('line', 'beam'))
             or (block == 'Conditions' and '2d3n' in type_name))

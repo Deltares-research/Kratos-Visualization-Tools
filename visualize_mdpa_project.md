@@ -65,12 +65,17 @@ If `-p` is omitted, the tool checks the `.mdpa` directory for `<mdpa-name>_stage
   for the selected stage without changing manual checkbox visibility
 - Auto-discovery and expansion of project/stage JSON inputs
 - `Draw mesh` toggle for black Element/Condition connectivity lines
+- Mesh lines are batched in one collection and restricted to paths whose bounds
+  intersect the current viewport. Zooming and panning reuse cached topology and
+  visibility masks; stage/visibility and separated-face changes refresh them.
+  At full extent all visible mesh paths are still drawn.
 - Kratos higher-order mesh topology handling:
 	- Known `2D3N` line/beam types: corner-corner-midpoint
 	- Known `2D3N` triangle types: closed three-corner boundary
 	- `*2D4N`: closed four-corner boundary
 	- `SmallStrainUPwDiffOrderElement2D6N`: quadratic triangle boundary
 	- `SmallStrainUPwDiffOrderElement2D8N`: quadratic quadrilateral boundary
+	- `SmallStrainUPwDiffOrderElement2D9N`: quadratic quadrilateral boundary (centre node retained but not on the boundary)
 	- `*2Plus2N` and `*3Plus3N`: separate linear and quadratic interface sides
 - Unknown geometry is not guessed; unsupported separation topology is reported
   in node diagnostics rather than preventing the node view from opening

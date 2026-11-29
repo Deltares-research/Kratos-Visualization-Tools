@@ -216,6 +216,12 @@ End Elements
             _connection_paths("SmallStrainUPwDiffOrderElement2D8N", (1, 2, 3, 4, 5, 6, 7, 8)),
         )
         self.assertEqual(
+            [(1, 5, 2, 6, 3, 7, 4, 8, 1)],
+            _connection_paths("SmallStrainUPwDiffOrderElement2D9N", (1, 2, 3, 4, 5, 6, 7, 8, 9)),
+        )
+        with self.assertRaises(ValueError):
+            _connection_paths("SmallStrainUPwDiffOrderElement2D9N", (1, 2, 3, 4, 5, 6, 7, 8))
+        self.assertEqual(
             [(1, 3, 2), (4, 6, 5)],
             _connection_paths(
                 "Geo_UPwLineInterfacePlaneStrainDiffOrderElement3Plus3N",

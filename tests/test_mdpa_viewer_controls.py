@@ -26,6 +26,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 import numpy as np
 
@@ -873,8 +874,10 @@ End SubModelPart
                 normals_button = next(widget for widget in button_widgets if widget.label.get_text() == 'Draw normals')
                 mesh_button._observers.process('clicked', None)
                 normals_button._observers.process('clicked', None)
-                self.assertTrue(any(len(line.get_xdata()) == 3 and np.allclose(line.get_xdata(), [offset, 1, 2 - offset])
-                                    for line in axes.lines))
+                self.assertTrue(any(len(segment) == 3 and np.allclose(segment[:, 0], [offset, 1, 2 - offset])
+                                    for collection in axes.collections
+                                    if isinstance(collection, LineCollection)
+                                    for segment in collection.get_segments()))
                 self.assertTrue(any(np.allclose(collection.get_offsets(), [[1, 0]])
                                     for collection in axes.collections if isinstance(collection, Quiver)))
                 for stage_index in (1, 2):

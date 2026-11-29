@@ -198,13 +198,34 @@ class TestVisualizeMdpaLite(unittest.TestCase):
             np.testing.assert_allclose(directions[midside], reversed_directions[midside])
         self.assertEqual({}, issues)
 
+    def test_face_separation_orients_into_nine_node_soil(self):
+        nodes = {
+            1: (0, 0, 0), 2: (2, 0, 0), 3: (0, 0, 0), 4: (2, 0, 0),
+            5: (2, -1, 0), 6: (0, -1, 0), 7: (1, 0, 0),
+            8: (2, -0.5, 0), 9: (1, -1, 0), 10: (0, -0.5, 0),
+            11: (1, -0.5, 0),
+        }
+        records = [
+            ('Elements', 'Interface2Plus2N', 10, (1, 2, 3, 4)),
+            ('Elements', 'SmallStrainUPwDiffOrderElement2D9N', 11,
+             (3, 4, 5, 6, 7, 8, 9, 10, 11)),
+        ]
+        _, _, directions, issues = _build_face_separation(ParsedMdpa(nodes, {}, [], {}, records))
+        for node_id in (3, 4, 7):
+            np.testing.assert_allclose(directions[node_id], (0, -1))
+        self.assertNotIn(11, directions)
+        self.assertEqual({}, issues)
+
     def test_quadratic_line_and_quadrilateral_interpolate_midsides(self):
         nodes = {1: (0, 0, 0), 2: (0, 0, 0), 3: (2, 0, 0),
                  4: (2, 2, 0), 5: (0, 2, 0), 6: (1, 0, 0),
-                 7: (2, 1, 0), 8: (1, 2, 0), 9: (0, 1, 0)}
+                 7: (2, 1, 0), 8: (1, 2, 0), 9: (0, 1, 0),
+                 10: (1, 1, 0)}
         cases = [
             (('Conditions', 'LineCondition2D3N', 10, (2, 3, 6)), ((6, 2, 3),)),
             (('Elements', 'SmallStrainElement2D8N', 10, (2, 3, 4, 5, 6, 7, 8, 9)),
+             ((6, 2, 3), (7, 3, 4), (8, 4, 5), (9, 5, 2))),
+            (('Elements', 'SmallStrainUPwDiffOrderElement2D9N', 10, (2, 3, 4, 5, 6, 7, 8, 9, 10)),
              ((6, 2, 3), (7, 3, 4), (8, 4, 5), (9, 5, 2))),
         ]
         for record, edges in cases:

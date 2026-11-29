@@ -12,6 +12,7 @@ from time import perf_counter
 from collections import defaultdict
 
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
 from matplotlib.path import Path
 from matplotlib.widgets import Button, CheckButtons, Slider, TextBox
 import numpy as np
@@ -402,6 +403,9 @@ def visualize_mdpa(mdpa_path, project_paths):
     visualize_mode = 'all'
     mesh_visible = False
     mesh_artists = []
+    mesh_groups = None
+    mesh_bounds = None
+    mesh_active_paths = []
     normals_visible = False
     normal_artists = []
     normal_length_scale = 1.0
@@ -587,28 +591,56 @@ def visualize_mdpa(mdpa_path, project_paths):
         # NOTE: do not call draw here; callers trigger canvas refresh as needed.
         return
 
-    def draw_mesh():
-        """Draw or remove connectivity lines for currently active nodes."""
-        for artist in mesh_artists:
-            artist.remove()
-        mesh_artists.clear()
-        if not mesh_visible:
+    def _draw_mesh_viewport(_axes=None):
+        if not mesh_visible or mesh_groups is None:
             return
+        x_low, x_high = sorted(ax.get_xlim())
+        y_low, y_high = sorted(ax.get_ylim())
+        segments = []
+        for indices, bounds, active in zip(mesh_groups, mesh_bounds, mesh_active_paths):
+            selected = np.flatnonzero(
+                active & (bounds[:, 0] <= x_high) & (bounds[:, 2] >= x_low)
+                & (bounds[:, 1] <= y_high) & (bounds[:, 3] >= y_low)
+            )
+            segments.extend(node_coords[indices[selected], :2])
+        mesh_artists[0].set_segments(segments)
+        fig.canvas.draw_idle()
 
-        active_node_ids = {
-            nid for nid, memberships in node_to_subs.items()
-            if any(_is_submodelpart_visualized(name) for name in memberships)
-        }
-        for entity_type, node_ids_in_connection in connections:
-            for path in _connection_paths(entity_type, node_ids_in_connection):
-                if len(path) < 2:
-                    continue
-                if not all(nid in nodes and nid in active_node_ids for nid in path):
-                    continue
-                xs = [display_nodes[nid][0] for nid in path]
-                ys = [display_nodes[nid][1] for nid in path]
-                (line,) = ax.plot(xs, ys, color='black', linewidth=0.8, zorder=1)
-                mesh_artists.append(line)
+    def draw_mesh():
+        """Cache topology and batch only active paths intersecting the viewport."""
+        nonlocal mesh_groups, mesh_bounds, mesh_active_paths
+        if not mesh_visible:
+            for artist in mesh_artists:
+                artist.remove()
+            mesh_artists.clear()
+            return
+        if mesh_groups is None:
+            node_indices = {node_id: index for index, node_id in enumerate(node_ids)}
+            grouped = defaultdict(list)
+            for entity_type, connected in connections:
+                for path in _connection_paths(entity_type, connected):
+                    if len(path) >= 2 and all(node_id in node_indices for node_id in path):
+                        grouped[len(path)].append([node_indices[node_id] for node_id in path])
+            mesh_groups = [np.asarray(paths, dtype=np.intp) for paths in grouped.values()]
+        if mesh_bounds is None:
+            mesh_bounds = []
+            for indices in mesh_groups:
+                coordinates = node_coords[indices, :2]
+                mesh_bounds.append(np.concatenate(
+                    (coordinates.min(axis=1), coordinates.max(axis=1)), axis=1))
+        active_nodes = np.fromiter((
+            any(_is_submodelpart_visualized(name) for name in node_to_subs.get(nid, ()))
+            for nid in node_ids
+        ), dtype=bool, count=len(node_ids))
+        mesh_active_paths = [active_nodes[indices].all(axis=1) for indices in mesh_groups]
+        if not mesh_artists:
+            collection = LineCollection([], colors='black', linewidths=0.8, zorder=1)
+            ax.add_collection(collection, autolim=False)
+            mesh_artists.append(collection)
+        _draw_mesh_viewport()
+
+    ax.callbacks.connect('xlim_changed', _draw_mesh_viewport)
+    ax.callbacks.connect('ylim_changed', _draw_mesh_viewport)
 
     def draw_normals():
         """Draw or remove normals for active line entities by SubModelPart."""
@@ -878,11 +910,13 @@ def visualize_mdpa(mdpa_path, project_paths):
     labels_btn = Button(labels_ax, 'Local labels: on', hovercolor='0.95')
 
     def _refresh_view(*, rebuild_separation=False):
+        nonlocal mesh_bounds
         if rebuild_separation:
             _update_visible_separation()
         display_nodes.update(_separated_coordinates(
             nodes, separation_normals, separation_gap if separation_enabled else 0.0))
         node_coords[:] = np.array([display_nodes[node_id] for node_id in node_ids])
+        mesh_bounds = None
         _redraw_scene()
 
     def _update_visible_separation():

@@ -152,3 +152,59 @@ def test_profile_detection_and_mdpa_submodel_part_parsing(tmp_path):
 
     active = viz.parse_submodelpart_entities(mdpa_path, "active")
     assert active == viz.ActiveSubmodelPart("active", {1, 2}, {10, 20})
+
+
+GAUSS_HEADER = (
+    'GaussPoints "tri3" ElemType Triangle\n'
+    "Number Of Gauss Points: 2\n"
+    "End GaussPoints\n"
+    'GaussPoints "lin2" ElemType Linear\n'
+    "Number Of Gauss Points: 2\n"
+    "End GaussPoints\n"
+)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Empty and filled Gauss blocks are merged; the larger nodal block wins.
+        'Result "S" "K" 1 Matrix OnGaussPoints "lin2"\nValues\nEnd Values\n'
+        'Result "S" "K" 1 Matrix OnGaussPoints "tri3"\nValues\n'
+        "  1 1.5 -0 3\n 2 5 6\n2 7 8 9\n 1e-3 2.5E2 -7\nEnd Values\n"
+        'Result "U" "K" 1 Vector OnNodes\nValues\n1 1 2\nEnd Values\n'
+        'Result "U" "K" 1.0 Scalar OnNodes\nComponentNames "U"\nValues\n1 3\n\n2 4\nEnd Values\n',
+        # Irregular blocks use the line reader.
+        'Result "S" "K" 1 Matrix OnGaussPoints "tri3"\nValues\n1 1 2\n3 4\n2 5 6\nEnd Values\n'
+        'Result "U" "K" 1 Vector OnNodes\nValues\n1 1 2\n1 3 4\n2 5\n3\nbad 1\nEnd Values\n',
+        # Missing End Values and duplicate Gauss entities use the line reader.
+        'Result "S" "K" 1 Matrix OnGaussPoints "tri3"\nValues\n1 1\n2\n1 3\n4\nEnd Values\n'
+        'Result "U" "K" 1 Vector OnNodes\nValues\n1 1 2\n',
+    ],
+)
+def test_indexed_result_reader_matches_line_reader(tmp_path, body, newline):
+    from kratos_visualization_tools.gid import parsing
+
+    result_path = tmp_path / "fields.post.res"
+    result_path.write_bytes(("GiD Post Results File 1.0\n" + GAUSS_HEADER + body).replace("\n", newline).encode())
+
+    assert parsing.scan_result_headers(result_path) == parsing._scan_result_headers_by_lines(result_path)
+    assert parsing.scan_gauss_point_counts(result_path) == parsing._scan_gauss_point_counts_by_lines(result_path)
+    for target in (("S", 1, "OnGaussPoints"), ("U", 1, "OnNodes"), ("missing", 1, "OnNodes")):
+        result_type, values = parsing.load_values(result_path, *target)
+        expected_type, expected = parsing._load_values_by_lines(result_path, *target)
+        assert result_type == expected_type
+        assert list(values) == list(expected)
+        for key, value in expected.items():
+            assert values[key].shape == value.shape
+            assert values[key].tobytes() == value.tobytes()
+
+
+def test_result_index_is_refreshed_when_file_changes(tmp_path):
+    result_path = tmp_path / "fields.post.res"
+    result_path.write_text('Result "U" "K" 1 Scalar OnNodes\nValues\n1 3\nEnd Values\n', encoding="utf-8")
+    assert viz.load_values(result_path, "U", 1, "OnNodes")[1][1].tolist() == [3.0]
+
+    result_path.write_text('Result "U" "K" 1 Scalar OnNodes\nValues\n1 4\n2 5\nEnd Values\n', encoding="utf-8")
+    values = viz.load_values(result_path, "U", 1, "OnNodes")[1]
+    assert {key: value.tolist() for key, value in values.items()} == {1: [4.0], 2: [5.0]}

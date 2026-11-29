@@ -392,3 +392,27 @@ def test_sample_profile_path_interpolates_segment_and_polyline_values():
     assert polyline_distance[-1] == pytest.approx(0.5 + np.sqrt(0.5))
     np.testing.assert_allclose(polyline_points[0], [0.0, 0.0])
     np.testing.assert_allclose(polyline_points[-1], [0.0, 0.5], atol=1e-12)
+
+
+def test_batched_projection_matches_element_by_element_projection():
+    from kratos_visualization_tools.gid import calculations
+
+    rng = np.random.default_rng(3)
+    values = {element: rng.normal(size=(3, 4)) for element in range(10, 30)}
+    values.update({element: rng.normal(size=(4, 4)) for element in range(30, 35)})
+    values.update({element: rng.normal(size=(2, 4)) for element in range(40, 45)})
+    values[11] = rng.normal(size=4)
+    values[12] = np.full((3, 4), -0.0)
+    values[13] = np.full((3, 4), np.nan)
+    surface = [(element, list(rng.choice(12, size=3, replace=False))) for element in range(10, 28)]
+    surface += [(28, [20, 21, 22, 23, 24, 25]), (29, []), (99, [1, 2, 3])]
+    surface += [(element, list(rng.choice(12, size=4, replace=False))) for element in range(30, 35)]
+    surface += [(12, [30, 31, 32])]
+    lines = [(element, [element, element + 1, 7], 1) for element in range(40, 45)] + [(41, [9], 1)]
+
+    projected = calculations.project_element_to_nodes(values, surface, lines)
+    expected = calculations._project_element_to_nodes_by_element(values, surface, lines)
+
+    assert projected.keys() == expected.keys()
+    for node, value in expected.items():
+        assert projected[node].tobytes() == value.tobytes()

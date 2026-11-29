@@ -114,12 +114,105 @@ def calculate_symmetric_scale(values: np.ndarray) -> Tuple[float, float]:
     return -limit, limit
 
 
+_GAUSS_OFFSET = 1.0 / math.sqrt(3.0)
+_EXTRAPOLATION_MATRICES = {
+    (2, 2): np.array([
+        [(1.0 + _GAUSS_OFFSET) / 2.0, (1.0 - _GAUSS_OFFSET) / 2.0],
+        [(1.0 - _GAUSS_OFFSET) / 2.0, (1.0 + _GAUSS_OFFSET) / 2.0],
+    ]),
+    (3, 3): np.array([
+        [2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0],
+        [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
+        [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0],
+    ]),
+    (4, 4): np.array([
+        [
+            (1.0 - x) * (1.0 - y) / 4.0,
+            (1.0 + x) * (1.0 - y) / 4.0,
+            (1.0 + x) * (1.0 + y) / 4.0,
+            (1.0 - x) * (1.0 + y) / 4.0,
+        ]
+        for x, y in (
+            (-_GAUSS_OFFSET, -_GAUSS_OFFSET),
+            (_GAUSS_OFFSET, -_GAUSS_OFFSET),
+            (_GAUSS_OFFSET, _GAUSS_OFFSET),
+            (-_GAUSS_OFFSET, _GAUSS_OFFSET),
+        )
+    ]),
+}
+
+
 def project_element_to_nodes(
     gp_values: Dict[int, np.ndarray],
     surface_elements: Sequence[Tuple[int, List[int]]],
     line_elements: Optional[List[Tuple[int, List[int], int]]],
 ) -> Dict[int, np.ndarray]:
-    """Extrapolate Gauss-point values to element nodes and average shared nodes."""
+    """Extrapolate Gauss-point values to element nodes and average shared nodes.
+
+    Elements are processed in batches; nodal sums are accumulated in element order so the
+    averages equal the element-by-element computation. Mixed value shapes use that path.
+    """
+    contributions = [
+        (nodes, gp_values[element_id]) for element_id, nodes in surface_elements if element_id in gp_values
+    ]
+    contributions += [
+        (nodes[:2], gp_values[element_id])
+        for element_id, nodes, _ in (line_elements or ())
+        if element_id in gp_values and len(nodes) >= 2
+    ]
+    arrays = [np.asarray(values, dtype=float) for _, values in contributions]
+    row_shapes = {array.shape[-1:] if array.ndim in (1, 2) else None for array in arrays}
+    if len(row_shapes) > 1 or None in row_shapes:
+        return _project_element_to_nodes_by_element(gp_values, surface_elements, line_elements)
+    if not contributions:
+        return {}
+    width = row_shapes.pop()[0]
+
+    groups = defaultdict(list)
+    for order, ((nodes, _), array) in enumerate(zip(contributions, arrays)):
+        groups[(len(nodes), array.shape)].append(order)
+    max_nodes = max(1, max(len(nodes) for nodes, _ in contributions))
+    keys, node_ids, nodal_values = [], [], []
+    for (node_count, shape), orders in groups.items():
+        if node_count == 0:
+            continue
+        values = np.stack([arrays[order] for order in orders])
+        if len(shape) == 1:
+            nodal = np.repeat(values[:, np.newaxis, :], node_count, axis=1)
+        elif (node_count, shape[0]) in _EXTRAPOLATION_MATRICES:
+            nodal = np.linalg.solve(_EXTRAPOLATION_MATRICES[(node_count, shape[0])], values)
+        else:
+            nodal = np.repeat(np.nanmean(values, axis=1)[:, np.newaxis, :], node_count, axis=1)
+        orders = np.asarray(orders, dtype=np.int64)
+        keys.append((orders[:, np.newaxis] * max_nodes + np.arange(node_count)).ravel())
+        node_ids.append(np.asarray([contributions[order][0] for order in orders], dtype=np.int64).ravel())
+        nodal_values.append(nodal.reshape(-1, width))
+    if not keys:
+        return {}
+    sequence = np.argsort(np.concatenate(keys), kind="stable")
+    node_ids = np.concatenate(node_ids)[sequence]
+    nodal_values = np.concatenate(nodal_values)[sequence]
+    ids, inverse = np.unique(node_ids, return_inverse=True)
+    counts = np.bincount(inverse, minlength=len(ids))
+    totals = np.zeros((len(ids), width))
+    negative_zeros = np.zeros((len(ids), width), dtype=np.int64)
+    for component in range(width):
+        column = nodal_values[:, component]
+        totals[:, component] = np.bincount(inverse, column, minlength=len(ids))
+        negative_zeros[:, component] = np.bincount(
+            inverse, (column == 0.0) & np.signbit(column), minlength=len(ids)
+        )
+    # Summation from the first contribution keeps -0.0 when every contribution is -0.0.
+    totals[negative_zeros == counts[:, np.newaxis]] = -0.0
+    averages = totals / counts[:, np.newaxis]
+    return dict(zip(ids.tolist(), averages))
+
+
+def _project_element_to_nodes_by_element(
+    gp_values: Dict[int, np.ndarray],
+    surface_elements: Sequence[Tuple[int, List[int]]],
+    line_elements: Optional[List[Tuple[int, List[int], int]]],
+) -> Dict[int, np.ndarray]:
     node_accum = defaultdict(lambda: [np.array([]), 0])  # [sum_array, count]
 
     def extrapolate(values: np.ndarray, number_of_nodes: int) -> np.ndarray:
@@ -380,49 +473,46 @@ def compute_nodal_gradient(
     grad_x = np.full_like(nodal_scalar, np.nan, dtype=float)
     grad_y = np.full_like(nodal_scalar, np.nan, dtype=float)
     weight = np.zeros_like(nodal_scalar, dtype=float)
+    totals = np.zeros((len(weight), 2), dtype=float)
+    scalar = np.asarray(nodal_scalar, dtype=float)
 
     points = np.column_stack((np.asarray(tri.x, dtype=float), np.asarray(tri.y, dtype=float)))
+    triangles = np.asarray(tri.triangles, dtype=int)
 
-    for tri_nodes in np.asarray(tri.triangles, dtype=int):
-        vals = nodal_scalar[tri_nodes]
-        if not np.all(np.isfinite(vals)):
-            continue
-
+    # Batched form of a per-triangle loop; np.add.at keeps the triangle order of the sums.
+    for start in range(0, len(triangles), 32768):
+        tri_nodes = triangles[start:start + 32768]
+        vals = scalar[tri_nodes]
         pts = points[tri_nodes]
-        mat = np.array(
-            [
-                [pts[0, 0], pts[0, 1], 1.0],
-                [pts[1, 0], pts[1, 1], 1.0],
-                [pts[2, 0], pts[2, 1], 1.0],
-            ],
-            dtype=float,
-        )
+        edge_1 = pts[:, 1] - pts[:, 0]
+        edge_2 = pts[:, 2] - pts[:, 0]
+        area = 0.5 * np.abs(edge_1[:, 0] * edge_2[:, 1] - edge_2[:, 0] * edge_1[:, 1])
+        selected = np.all(np.isfinite(vals), axis=1) & np.isfinite(area) & (area > 0.0)
+        tri_nodes, vals, pts, area = tri_nodes[selected], vals[selected], pts[selected], area[selected]
+        if not len(tri_nodes):
+            continue
 
+        matrices = np.ones((len(tri_nodes), 3, 3), dtype=float)
+        matrices[:, :, :2] = pts
+        solved = np.ones(len(tri_nodes), dtype=bool)
         try:
-            coeffs = np.linalg.solve(mat, vals)
+            coeffs = np.linalg.solve(matrices, vals[:, :, np.newaxis])[:, :, 0]
         except np.linalg.LinAlgError:
-            continue
+            coeffs = np.zeros((len(tri_nodes), 3), dtype=float)
+            for i, (mat, tri_vals) in enumerate(zip(matrices, vals)):
+                try:
+                    coeffs[i] = np.linalg.solve(mat, tri_vals)
+                except np.linalg.LinAlgError:
+                    solved[i] = False
+        tri_nodes, coeffs, area = tri_nodes[solved], coeffs[solved], area[solved]
 
-        area = 0.5 * abs(
-            (pts[1, 0] - pts[0, 0]) * (pts[2, 1] - pts[0, 1])
-            - (pts[2, 0] - pts[0, 0]) * (pts[1, 1] - pts[0, 1])
-        )
-        if not np.isfinite(area) or area <= 0.0:
-            continue
-
-        for node_idx in tri_nodes:
-            if np.isnan(grad_x[node_idx]):
-                grad_x[node_idx] = 0.0
-                grad_y[node_idx] = 0.0
-            grad_x[node_idx] += coeffs[0] * area
-            grad_y[node_idx] += coeffs[1] * area
-            weight[node_idx] += area
+        node_order = tri_nodes.ravel()
+        np.add.at(totals, node_order, np.repeat(coeffs[:, :2] * area[:, np.newaxis], 3, axis=0))
+        np.add.at(weight, node_order, np.repeat(area, 3))
 
     valid = weight > 0.0
-    grad_x[valid] /= weight[valid]
-    grad_y[valid] /= weight[valid]
-    grad_x[~valid] = np.nan
-    grad_y[~valid] = np.nan
+    grad_x[valid] = totals[valid, 0] / weight[valid]
+    grad_y[valid] = totals[valid, 1] / weight[valid]
     return grad_x, grad_y
 
 

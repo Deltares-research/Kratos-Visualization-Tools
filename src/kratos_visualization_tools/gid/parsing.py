@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
+from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
@@ -137,7 +140,118 @@ def resolve_active_nodes(
     return selected
 
 
+# Bytes outside printable ASCII that str.split() or float() could treat differently from bytes.
+_UNSAFE_VALUE_BYTES_RE = re.compile(rb"[^\t\n\r\x20-\x7e]")
+
+
+@dataclass(frozen=True)
+class _IndexedResult:
+    header: ResultHeader
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class _ResultIndex:
+    results: Tuple[_IndexedResult, ...]
+    gauss_point_counts: Dict[str, int]
+
+
+_RESULT_INDEX_CACHE: "OrderedDict[Tuple[str, int, int], Optional[_ResultIndex]]" = OrderedDict()
+_RESULT_INDEX_CACHE_SIZE = 8
+
+
+def _lines_containing(data: bytes, token: bytes):
+    """Yield (line start offset, decoded line) for each line containing `token`, in file order."""
+    position = data.find(token)
+    while position >= 0:
+        start = data.rfind(b"\n", 0, position) + 1
+        end = data.find(b"\n", position)
+        if end < 0:
+            end = len(data)
+        yield start, data[start:end].decode("utf-8")
+        position = data.find(token, end)
+
+
+def _gauss_point_counts_from_bytes(data: bytes) -> Dict[str, int]:
+    # Same state machine as _scan_gauss_point_counts_by_lines; lines without "Gauss" never affect it.
+    counts = {}
+    current_name = None
+    for _, raw in _lines_containing(data, b"Gauss"):
+        line = raw.strip()
+        if line.startswith("GaussPoints "):
+            match = re.match(r'^GaussPoints\s+"([^"]+)"', line)
+            current_name = match.group(1) if match else None
+        elif current_name is not None and line == "End GaussPoints":
+            current_name = None
+        elif current_name is not None:
+            match = re.match(r"^Number Of Gauss Points:\s*(\d+)", line)
+            if match:
+                counts[current_name] = int(match.group(1))
+    return counts
+
+
+def _build_result_index(data: bytes) -> Optional[_ResultIndex]:
+    # Text-mode line numbering also splits on a lone carriage return; leave such files to the line readers.
+    if data.count(b"\r") != data.count(b"\r\n"):
+        return None
+    found = [
+        (start, line.strip())
+        for start, line in _lines_containing(data, b"Result ")
+        if line.strip().startswith("Result ")
+    ]
+    boundaries = [start for start, _ in found] + [len(data)]
+    results = []
+    line_no = 1
+    previous = 0
+    for position, (start, line) in enumerate(found):
+        line_no += data.count(b"\n", previous, start)
+        previous = start
+        header = RESULT_HEADER_RE.match(line)
+        if not header:
+            continue
+        try:
+            step = int(float(header.group("step")))
+        except ValueError:
+            continue
+        results.append(_IndexedResult(
+            ResultHeader(
+                name=header.group("name"),
+                step=step,
+                result_type=header.group("rtype"),
+                location=header.group("loc"),
+                gauss_points=header.group("gp"),
+                header_line=line_no,
+            ),
+            start,
+            boundaries[position + 1],
+        ))
+    return _ResultIndex(tuple(results), _gauss_point_counts_from_bytes(data))
+
+
+def _result_index(res_path: Path) -> Optional[_ResultIndex]:
+    """Byte offsets of the Result blocks and Gauss-point counts, cached per file version."""
+    path = Path(res_path)
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    if key in _RESULT_INDEX_CACHE:
+        _RESULT_INDEX_CACHE.move_to_end(key)
+        return _RESULT_INDEX_CACHE[key]
+    index = _build_result_index(path.read_bytes())
+    _RESULT_INDEX_CACHE[key] = index
+    while len(_RESULT_INDEX_CACHE) > _RESULT_INDEX_CACHE_SIZE:
+        _RESULT_INDEX_CACHE.popitem(last=False)
+    return index
+
+
 def scan_result_headers(res_path: Path) -> List[ResultHeader]:
+    index = _result_index(res_path)
+    if index is None:
+        return _scan_result_headers_by_lines(res_path)
+    return [ResultHeader(**vars(result.header)) for result in index.results]
+
+
+def _scan_result_headers_by_lines(res_path: Path) -> List[ResultHeader]:
     headers: List[ResultHeader] = []
 
     with res_path.open("r", encoding="utf-8") as f:
@@ -170,6 +284,13 @@ def scan_result_headers(res_path: Path) -> List[ResultHeader]:
 
 
 def scan_gauss_point_counts(res_path: Path) -> Dict[str, int]:
+    index = _result_index(res_path)
+    if index is None:
+        return _scan_gauss_point_counts_by_lines(res_path)
+    return dict(index.gauss_point_counts)
+
+
+def _scan_gauss_point_counts_by_lines(res_path: Path) -> Dict[str, int]:
     counts = {}
     current_name = None
 
@@ -189,6 +310,112 @@ def scan_gauss_point_counts(res_path: Path) -> Dict[str, int]:
     return counts
 
 
+def _find_line(data: bytes, texts: Tuple[bytes, ...], start: int) -> Optional[Tuple[int, int, bytes]]:
+    """First line at or after `start` equal to one of `texts` apart from surrounding blanks.
+
+    Returns (line start, line end, matched text); line end is the newline offset.
+    """
+    position = start
+    while True:
+        found = [(data.find(text, position), text) for text in texts]
+        found = [(offset, text) for offset, text in found if offset >= 0]
+        if not found:
+            return None
+        offset = min(offset for offset, _ in found)
+        line_start = data.rfind(b"\n", 0, offset) + 1
+        line_end = data.find(b"\n", offset)
+        if line_end < 0:
+            line_end = len(data)
+        line = data[line_start:line_end].strip(b" \t\r")
+        if line in texts and line_start >= start:
+            return line_start, line_end, line
+        position = line_end
+
+
+def _parse_values_block(text: bytes, count: int) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Parse a regular Values block as (ids, values[entities, count, components]).
+
+    Returns None unless every entity has `count` lines, the first one starting with its unique
+    id and all of them holding the same number of values; other blocks use the line reader.
+    """
+    if count < 1 or _UNSAFE_VALUE_BYTES_RE.search(text):
+        return None
+    lines = list(filter(None, map(bytes.split, text.split(b"\n"))))
+    if not lines or len(lines) % count:
+        return None
+    lengths = np.fromiter(map(len, lines), dtype=np.int64, count=len(lines)).reshape(-1, count)
+    width = int(lengths[0, 0]) - 1
+    if width < 1 or np.any(lengths[:, 0] != width + 1) or np.any(lengths[:, 1:] != width):
+        return None
+    entities = len(lengths)
+    try:
+        numbers = np.array(list(map(float, chain.from_iterable(lines))), dtype=float)
+    except (ValueError, OverflowError):
+        return None
+    numbers = numbers.reshape(entities, 1 + width * count)
+    id_tokens = [line[0] for line in lines[::count]]
+    if b"".join(id_tokens).isdigit() and max(map(len, id_tokens)) <= 15:
+        # Plain decimal ids below 1e15 are represented exactly by their parsed float value.
+        ids = numbers[:, 0].astype(np.int64)
+    else:
+        try:
+            ids = np.fromiter((int(token) for token in id_tokens), dtype=np.int64, count=entities)
+        except (ValueError, OverflowError):
+            return None
+    if np.any(ids[1:] <= ids[:-1]) and len(np.unique(ids)) != entities:
+        return None
+    return ids, numbers[:, 1:].reshape(entities, count, width)
+
+
+def _load_indexed_values(
+    res_path: Path,
+    index: _ResultIndex,
+    target_name: str,
+    target_step: int,
+    target_location: str,
+) -> Optional[Tuple[str, Dict[int, np.ndarray]]]:
+    """Read only the matching Result blocks; None when a block needs the line reader."""
+    on_gauss_points = target_location == RESULT_LOCATION_ON_GAUSS_POINTS
+    matches = [
+        result for result in index.results
+        if result.header.name == target_name
+        and result.header.step == target_step
+        and result.header.location == target_location
+    ]
+    best_result_type = ""
+    best_values: Dict[int, np.ndarray] = {}
+    with Path(res_path).open("rb") as stream:
+        for result in matches:
+            stream.seek(result.start)
+            block = stream.read(result.end - result.start)
+            header_end = block.find(b"\n")
+            if header_end < 0:
+                return None
+            start = _find_line(block, (b"Values", b"End Values"), header_end)
+            if start is None or start[2] != b"Values":
+                return None
+            end = _find_line(block, (b"End Values",), start[1])
+            if end is None:
+                return None
+            count = index.gauss_point_counts.get(result.header.gauss_points, 1) if on_gauss_points else 1
+            body = block[start[1]:end[0]]
+            if not body.strip():
+                values = {}
+            else:
+                parsed = _parse_values_block(body, count)
+                if parsed is None:
+                    return None
+                ids, data = parsed
+                values = dict(zip(ids.tolist(), data if on_gauss_points else data[:, 0]))
+            if on_gauss_points:
+                best_result_type = result.header.result_type
+                best_values.update(values)
+            elif len(values) > len(best_values):
+                best_result_type = result.header.result_type
+                best_values = values
+    return best_result_type, best_values
+
+
 def load_values(
     res_path: Path,
     target_name: str,
@@ -196,6 +423,20 @@ def load_values(
     target_location: str,
 ) -> Tuple[str, Dict[int, np.ndarray]]:
     """Load nodal values or per-element Gauss-point arrays from a .post.res file."""
+    index = _result_index(res_path)
+    if index is not None:
+        loaded = _load_indexed_values(res_path, index, target_name, target_step, target_location)
+        if loaded is not None:
+            return loaded
+    return _load_values_by_lines(res_path, target_name, target_step, target_location)
+
+
+def _load_values_by_lines(
+    res_path: Path,
+    target_name: str,
+    target_step: int,
+    target_location: str,
+) -> Tuple[str, Dict[int, np.ndarray]]:
     gauss_point_counts = scan_gauss_point_counts(res_path)
     in_target = False
     in_values = False

@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 import visualize_gid_results as viz
@@ -40,6 +41,45 @@ def test_parse_mesh_recovers_nodes_without_coordinates_and_splits_quadrilateral(
     assert surface_elements == [(20, [1, 2, 3, 4])]
     assert line_meshes == []
     assert block_nodes == {"Quad": {1, 2, 3, 4}}
+
+
+def test_nine_node_quadrilateral_uses_midside_and_center_values(tmp_path):
+    mesh_path = tmp_path / "quadrilateral9.post.msh"
+    mesh_path.write_text(
+        'MESH "Quad" dimension 2 ElemType Quadrilateral Nnode 9\n'
+        "Coordinates\n"
+        "1 0 0 0\n2 2 0 0\n3 2 2 0\n4 0 2 0\n"
+        "5 1 -0.5 0\n6 2 1 0\n7 1 2 0\n8 0 1 0\n9 1 1 0\n"
+        "End Coordinates\n"
+        "Elements\n20 1 2 3 4 5 6 7 8 9 1\nEnd Elements\n",
+        encoding="utf-8",
+    )
+
+    nodes, triangles, elements, _, _ = viz.parse_post_msh(mesh_path)
+    node_ids, id_to_pos, points = viz.build_node_arrays(nodes)
+    tri = viz.triangulation_from_connectivity(triangles, id_to_pos, points[:, :2])
+    assert elements == [(20, list(range(1, 10)))]
+    assert len(triangles) == 8
+    assert {node for triangle in triangles for node in triangle} == set(node_ids)
+
+    values = np.array([10.0 if node == 9 else 6.0 if node == 5 else 0.0 for node in node_ids])
+    interpolator = viz.mtri.LinearTriInterpolator(tri, values)
+    assert float(interpolator(1.0, 1.0)) == pytest.approx(10.0)
+    assert float(interpolator(0.5, -0.25)) == pytest.approx(3.0)
+    assert np.ma.is_masked(interpolator(1.0, -0.75))
+
+    _, profile, _ = viz.sample_profile_path_from_triangulation(
+        tri, values, [(1.0, -0.5), (1.0, 2.0)], n_samples=6
+    )
+    assert profile[0] == pytest.approx(6.0)
+    assert profile[3] == pytest.approx(10.0)
+
+    image = tmp_path / "quad9.png"
+    viz.render_plot_static(
+        nodes, triangles, {node: np.array([values[i]]) for i, node in enumerate(node_ids)},
+        "FIELD", 1, "Scalar", "magnitude", "trace", set(), image, None,
+    )
+    assert image.is_file()
 
 
 def test_resolve_active_nodes_handles_empty_and_comma_separated_selection():

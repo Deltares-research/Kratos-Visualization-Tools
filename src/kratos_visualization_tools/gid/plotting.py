@@ -12,6 +12,7 @@ from .comparison import ComparisonViewer
 from .drawing import draw_scalar_isolines, draw_triangulation_boundary
 from .models import ActiveSubmodelPart, ResultHeader, SolutionData
 from .viewer import InteractiveViewer
+from .sections import SectionNodes
 
 
 # The script uses S for direct picture export and L for isoline controls; avoid
@@ -25,7 +26,7 @@ def render_plot_static(
     triangles: Sequence[Tuple[int, int, int]],
     values: Dict[int, np.ndarray],
     result_name: str,
-    step: int,
+    step: int | float,
     result_type: str,
     component: str,
     tensor_component_mode: str,
@@ -174,7 +175,8 @@ def render_plot_static(
     ax0.set_aspect("equal", adjustable="box")
     ax0.set_xlabel("x")
     ax0.set_ylabel("y")
-    ax0.set_title(f"{result_name} at step {step}")
+    section_label = f", z={all_nodes.z:g}" if isinstance(all_nodes, SectionNodes) else ""
+    ax0.set_title(f"{result_name} at step {step}{section_label}")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=180)

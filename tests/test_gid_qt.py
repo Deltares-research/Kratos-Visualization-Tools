@@ -15,7 +15,7 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtTest import QTest
 
-from conftest import write_mesh, write_results, write_second_mesh, write_second_results
+from conftest import write_mesh, write_results, write_second_mesh, write_second_results, write_tetrahedral_case
 from kratos_visualization_tools.gid.parsing import parse_post_msh, scan_result_headers
 from kratos_visualization_tools.gid.qt_viewer import GidMainWindow, render_plot_gui
 
@@ -91,6 +91,46 @@ def test_selectors_and_controls(window, app):
     window.checks["show_isolines"].click()
     assert window.checks["show_isoline_labels"].isEnabled()
     app.processEvents()
+
+
+def test_tetrahedral_section_control_updates_plot_and_values(app, tmp_path, monkeypatch):
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    nodes, triangles, elements, lines, _ = parse_post_msh(mesh)
+    window = GidMainWindow(
+        headers=scan_result_headers(result), res_path=result, all_nodes=nodes,
+        triangles=triangles, surface_elements=elements, line_meshes=lines,
+        profile_nodes=set(), initial_result="PRESSURE", initial_step="1",
+        initial_location=None, profile_x=0.0, x_tol=0.35,
+        initial_tensor_component="trace", active_filter=None)
+    window.show()
+    try:
+        assert window.viewer.all_nodes.z == 0
+        assert window.section_z.isVisible()
+        for z in (0.5, 1.0, 0.3):
+            window.section_z.setText(str(z))
+            window.section_button.click()
+            app.processEvents()
+            viewer = window.viewer
+            assert viewer.all_nodes.z == z
+            assert f"z={z:g}" in viewer.ax0.get_title()
+            _, _, values = viewer._load_plot_data()
+            assert set(values) == set(viewer.all_nodes)
+            for node, (x, y, _) in viewer.all_nodes.items():
+                assert values[node][0] == pytest.approx(2 * x + 3 * y + 4 * z)
+        window.select_step("1.5")
+        _, values = window.viewer._load_cached_values("PRESSURE", 1.5, "OnNodes")
+        assert all(value[0] >= 10 for value in values.values())
+        errors = []
+        monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                            lambda *args: errors.append(args[2]))
+        window.section_z.setText("2")
+        window.section_button.click()
+        assert window.viewer.all_nodes.z == 0.3
+        assert errors and "between" in errors[0]
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def test_calculated_field_popup_profile_and_settings(window, tmp_path):

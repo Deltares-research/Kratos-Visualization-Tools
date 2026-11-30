@@ -11,6 +11,7 @@ import numpy as np
 from .calculations import finite_difference_gradient, project_element_to_nodes, tensor_component, vector_component
 from .parsing import load_values, parse_post_msh, scan_result_headers
 from .results import pick_step, resolve_mesh_result_paths
+from .sections import SectionNodes, section_gauss_values, section_nodal_values
 
 
 def build_output_path(prefix: str, step: str, location: Optional[str], suffix: str) -> Path:
@@ -184,7 +185,11 @@ def export_line_csv_from_json(json_path: Path, csv_out: Optional[Path] = None) -
         step, location = pick_step(headers, result_name, step_req, location_req)
         result_type, values = load_values(res_path, result_name, step, location)
 
-        if location == "OnGaussPoints":
+        if isinstance(all_nodes, SectionNodes):
+            values = (section_gauss_values(surface_elements, values)
+                      if location == "OnGaussPoints"
+                      else section_nodal_values(all_nodes, values))
+        elif location == "OnGaussPoints":
             line_elements = []
             for _, _, elems in line_meshes:
                 line_elements.extend(elems)

@@ -13,9 +13,10 @@ import numpy as np
 from matplotlib.colors import Normalize
 from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation
-from .models import SolutionData
+from .models import SolutionData, parse_result_step
 from .parsing import detect_profile_nodes
 from .drawing import draw_scalar_isolines, draw_triangulation_boundary
+from .sections import SectionNodes
 from .results import compare_result_names, load_result_values, load_solution_field
 
 
@@ -437,7 +438,7 @@ class ComparisonViewer:
             return None
 
         try:
-            requested_step = int(float(self.current_step_str))
+            requested_step = parse_result_step(self.current_step_str)
         except ValueError:
             requested_step = None
 
@@ -460,6 +461,7 @@ class ComparisonViewer:
             selected.location,
             solution.surface_elements,
             solution.line_meshes,
+            solution.all_nodes if isinstance(solution.all_nodes, SectionNodes) else None,
         )
         return step, location, result_type, values
 
@@ -803,7 +805,7 @@ class ComparisonViewer:
             self.update_plot()
         elif event.key in ("j", "k"):
             try:
-                current_step = int(float(self.current_step_str))
+                current_step = parse_result_step(self.current_step_str)
             except ValueError:
                 current_step = 0
             self.current_step_str = str(current_step - 1 if event.key == "j" else current_step + 1)

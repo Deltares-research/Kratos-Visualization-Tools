@@ -9,10 +9,11 @@ from itertools import chain
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
-from .models import ActiveSubmodelPart, MESH_HEADER_RE, MeshBlock, RESULT_HEADER_RE, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader
+from .models import ActiveSubmodelPart, MESH_HEADER_RE, MeshBlock, RESULT_HEADER_RE, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, parse_result_step
+from .sections import tetrahedral_section
 
 
-def parse_post_msh(msh_path: Path):
+def parse_post_msh(msh_path: Path, section_z: Optional[float] = None):
     blocks: List[MeshBlock] = []
     all_nodes: Dict[int, Tuple[float, float, float]] = {}
 
@@ -78,6 +79,7 @@ def parse_post_msh(msh_path: Path):
     triangles = []
     surface_elements: List[Tuple[int, List[int]]] = []
     line_meshes = []
+    tetrahedra = []
     mesh_block_nodes: Dict[str, Set[int]] = {}
     for blk in blocks:
         block_nodes = set(blk.coordinates.keys())
@@ -118,7 +120,12 @@ def parse_post_msh(msh_path: Path):
             for _, nodes, _ in blk.elements:
                 node_set.update(nodes)
             line_meshes.append((blk.name, node_set, blk.elements))
+        elif elem_type == "tetrahedra" and blk.nnode == 4:
+            tetrahedra.extend((eid, nodes) for eid, nodes, _ in blk.elements)
 
+    if tetrahedra and not triangles:
+        all_nodes, triangles, surface_elements = tetrahedral_section(all_nodes, tetrahedra, section_z)
+        line_meshes = []
     return all_nodes, triangles, surface_elements, line_meshes, mesh_block_nodes
 
 
@@ -224,7 +231,7 @@ def _build_result_index(data: bytes) -> Optional[_ResultIndex]:
         if not header:
             continue
         try:
-            step = int(float(header.group("step")))
+            step = parse_result_step(header.group("step"))
         except ValueError:
             continue
         results.append(_IndexedResult(
@@ -278,7 +285,7 @@ def _scan_result_headers_by_lines(res_path: Path) -> List[ResultHeader]:
                 continue
 
             try:
-                step = int(float(m.group("step")))
+                step = parse_result_step(m.group("step"))
             except ValueError:
                 continue
 
@@ -384,7 +391,7 @@ def _load_indexed_values(
     res_path: Path,
     index: _ResultIndex,
     target_name: str,
-    target_step: int,
+    target_step: int | float,
     target_location: str,
 ) -> Optional[Tuple[str, Dict[int, np.ndarray]]]:
     """Read only the matching Result blocks; None when a block needs the line reader."""
@@ -432,7 +439,7 @@ def _load_indexed_values(
 def load_values(
     res_path: Path,
     target_name: str,
-    target_step: int,
+    target_step: int | float,
     target_location: str,
 ) -> Tuple[str, Dict[int, np.ndarray]]:
     """Load nodal values or per-element Gauss-point arrays from a .post.res file."""
@@ -447,7 +454,7 @@ def load_values(
 def _load_values_by_lines(
     res_path: Path,
     target_name: str,
-    target_step: int,
+    target_step: int | float,
     target_location: str,
 ) -> Tuple[str, Dict[int, np.ndarray]]:
     gauss_point_counts = scan_gauss_point_counts(res_path)
@@ -484,7 +491,7 @@ def _load_values_by_lines(
 
                 name = m.group("name")
                 try:
-                    step = int(float(m.group("step")))
+                    step = parse_result_step(m.group("step"))
                 except ValueError:
                     continue
                 loc = m.group("loc")

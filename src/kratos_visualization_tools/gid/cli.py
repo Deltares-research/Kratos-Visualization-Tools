@@ -28,6 +28,7 @@ from .models import ActiveSubmodelPart
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, parse_submodelpart_entities, scan_result_headers
 from .plotting import render_comparison, render_plot_interactive, render_plot_static
 from .results import compare_result_names, discover_solution_paths, load_solution_data, pick_step, print_comparison_summary, print_result_summary, resolve_default_mdpa_path, resolve_mesh_result_paths
+from .sections import SectionNodes, section_gauss_values, section_nodal_values
 
 
 def main():
@@ -307,6 +308,8 @@ def main():
 
     active_filter: Optional[ActiveSubmodelPart] = None
     if args.active:
+        if isinstance(all_nodes, SectionNodes):
+            raise ValueError("--active filtering is not supported for tetrahedral sections.")
         if args.mdpa:
             mdpa_path = Path(args.mdpa)
         else:
@@ -404,7 +407,11 @@ def main():
                 f"Could not load values for result='{args.result}', step={step}, location='{location}'."
             )
 
-        if location == "OnGaussPoints":
+        if isinstance(all_nodes, SectionNodes):
+            values = (section_gauss_values(surface_elements, values)
+                      if location == "OnGaussPoints"
+                      else section_nodal_values(all_nodes, values))
+        elif location == "OnGaussPoints":
             print(f"Projecting {args.result} from OnGaussPoints to nodal values...")
             line_elements = []
             for _, _, elems in line_meshes:

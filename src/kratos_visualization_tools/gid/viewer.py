@@ -16,10 +16,11 @@ from matplotlib import animation
 from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, compute_nodal_gradient, field_scalar_value, finite_difference_gradient, reduce_result_value, sample_profile_path_from_triangulation, sample_vertical_profile_from_triangulation, tensor_component, triangulation_from_connectivity, vector_component
 from .exports import build_output_path, build_result_export_path
-from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState
+from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
 from .drawing import draw_scalar_isolines
 from .results import load_result_values, pick_step
+from .sections import SectionNodes, tetrahedral_section
 
 
 class InteractiveViewer:
@@ -171,7 +172,7 @@ class InteractiveViewer:
         self.colorbars = []  # Store references to remove old colorbars
 
         # Cache loaded results to make click inspection responsive.
-        self.result_cache: Dict[Tuple[str, int, str], Tuple[str, Dict[int, np.ndarray]]] = {}
+        self.result_cache: Dict[Tuple[str, int | float, str], Tuple[str, Dict[int, np.ndarray]]] = {}
         self.line_elements: List[Tuple[int, List[int], int]] = []
         for _, _, elems in line_meshes:
             self.line_elements.extend(elems)
@@ -308,6 +309,32 @@ class InteractiveViewer:
         self.view_xlim = self.default_xlim
         self.view_ylim = self.default_ylim
 
+    def set_section_z(self, z: float):
+        if not isinstance(self.all_nodes, SectionNodes):
+            raise ValueError("This mesh does not have a tetrahedral section.")
+        if self.active_filter is not None:
+            raise ValueError("Changing sections with an active submodelpart is not supported.")
+        section, triangles, elements = tetrahedral_section(
+            self.all_nodes.source_nodes, self.all_nodes.tetrahedra, z)
+        node_ids, id_to_pos, points = build_node_arrays(section)
+        tri = triangulation_from_connectivity(triangles, id_to_pos, points[:, :2])
+        self.all_nodes = section
+        self.triangles = triangles
+        self.surface_elements = elements
+        self.node_ids, self.id_to_pos, self.pts = node_ids, id_to_pos, points
+        self.xy = points[:, :2]
+        self.tri = tri
+        self.profile_nodes = detect_profile_nodes(
+            section, self.line_meshes, profile_x=self.profile_x, x_tol=self.x_tol)
+        self.gauss_points_by_id = {
+            eid: (sum(section[n][0] for n in nodes) / len(nodes),
+                  sum(section[n][1] for n in nodes) / len(nodes))
+            for eid, nodes in elements
+        }
+        self.gauss_xy = np.asarray(list(self.gauss_points_by_id.values()), dtype=float).reshape(-1, 2)
+        self.result_cache = {}
+        self._reset_view_bounds()
+
     def _switch_solution(self, offset: int):
         if len(self.solution_paths) < 2:
             return
@@ -352,7 +379,7 @@ class InteractiveViewer:
         available_steps = {header.step for header in headers if header.name == self.current_result}
         if self.current_step_str != "latest":
             try:
-                requested_step = int(float(self.current_step_str))
+                requested_step = parse_result_step(self.current_step_str)
             except (TypeError, ValueError):
                 requested_step = None
             if requested_step not in available_steps:
@@ -361,7 +388,7 @@ class InteractiveViewer:
         if self.current_location is not None and not any(
             header.name == self.current_result
             and header.location == self.current_location
-            and (self.current_step_str == "latest" or header.step == int(float(self.current_step_str)))
+            and (self.current_step_str == "latest" or header.step == parse_result_step(self.current_step_str))
             for header in headers
         ):
             self.current_location = None
@@ -373,7 +400,7 @@ class InteractiveViewer:
         if not steps:
             return
         try:
-            curr_idx = steps.index(int(float(self.current_step_str)))
+            curr_idx = steps.index(parse_result_step(self.current_step_str))
         except (ValueError, TypeError, IndexError):
             curr_idx = len(steps) - 1
         next_idx = (curr_idx + offset) % len(steps)
@@ -471,7 +498,8 @@ class InteractiveViewer:
 
     def _load_plot_data(self):
         step = self.get_current_step()
-        if (self.current_result in self.calculated_fields or self.show_gradient
+        if (isinstance(self.all_nodes, SectionNodes)
+                or self.current_result in self.calculated_fields or self.show_gradient
                 or self.current_location == RESULT_LOCATION_ON_GAUSS_POINTS):
             result_type, values = self._load_cached_values(self.current_result, step, self.current_location or "OnNodes")
         else:
@@ -756,12 +784,13 @@ class InteractiveViewer:
 
         return step, result_type, values, (is_vector, plot_xy, scalar, ux, uy, active_point_mask)
 
-    def _finalize_plot_layout(self, step: int):
+    def _finalize_plot_layout(self, step: int | float):
         self.ax0.set_aspect("equal", adjustable="box")
         self.ax0.set_autoscale_on(False)
         self.ax0.set_xlabel("x")
         self.ax0.set_ylabel("y")
-        self.ax0.set_title(f"{self.current_result} @ step {step}")
+        section_label = f", z={self.all_nodes.z:g}" if isinstance(self.all_nodes, SectionNodes) else ""
+        self.ax0.set_title(f"{self.current_result} @ step {step}{section_label}")
         self.ax0.set_xlim(self.view_xlim)
         self.ax0.set_ylim(self.view_ylim)
         self.draw_menu()
@@ -871,8 +900,8 @@ class InteractiveViewer:
         self.menu_drag_offset = None
         self.menu_drag_index = None
 
-    def _load_cached_values(self, result_name: str, step: int, location: str) -> Tuple[str, Dict[int, np.ndarray]]:
-        key = (result_name, int(step), location)
+    def _load_cached_values(self, result_name: str, step: int | float, location: str) -> Tuple[str, Dict[int, np.ndarray]]:
+        key = (result_name, step, location)
         if key not in self.result_cache:
             if result_name in self.calculated_fields:
                 from .expressions import FieldExpression
@@ -895,11 +924,12 @@ class InteractiveViewer:
                 location,
                 self.surface_elements,
                 self.line_meshes,
+                self.all_nodes if isinstance(self.all_nodes, SectionNodes) else None,
             )
             self.result_cache[key] = (result_type, values)
         return self.result_cache[key]
 
-    def _select_step_and_location_for_result(self, result_name: str, preferred_step: int) -> Tuple[int, str]:
+    def _select_step_and_location_for_result(self, result_name: str, preferred_step: int | float) -> Tuple[int | float, str]:
         on_nodes_steps = sorted(
             set(h.step for h in self.headers if h.name == result_name and h.location == "OnNodes")
         )
@@ -917,7 +947,7 @@ class InteractiveViewer:
             return on_gp_steps[-1], "OnGaussPoints"
         raise ValueError(f"No available steps for result '{result_name}'.")
 
-    def _format_result_line(self, result_name: str, step: int, location: str, result_type: str, arr: np.ndarray) -> str:
+    def _format_result_line(self, result_name: str, step: int | float, location: str, result_type: str, arr: np.ndarray) -> str:
         if arr.size == 0:
             return f"{result_name}: <empty> [step {step}, {location}]"
 
@@ -1289,7 +1319,7 @@ class InteractiveViewer:
             return
 
         try:
-            step = int(float(self.current_step_str)) if self.current_step_str != "latest" else "latest"
+            step = parse_result_step(self.current_step_str) if self.current_step_str != "latest" else "latest"
             out_path = out_path or build_result_export_path(
                 self.current_result,
                 str(step),
@@ -1336,7 +1366,7 @@ class InteractiveViewer:
             return
 
         try:
-            step = int(float(self.current_step_str)) if self.current_step_str != "latest" else "latest"
+            step = parse_result_step(self.current_step_str) if self.current_step_str != "latest" else "latest"
             result_type = next((h.result_type for h in self.headers if h.name == self.current_result), "Scalar")
             tensor_component = self.current_tensor_component if result_type.lower() == "matrix" else None
             out_path = out_path or build_result_export_path(

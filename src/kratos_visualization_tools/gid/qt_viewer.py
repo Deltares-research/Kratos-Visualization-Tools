@@ -20,6 +20,7 @@ from .parsing import detect_profile_nodes, scan_result_headers
 from .viewer import InteractiveViewer
 from .profile_bundle import save_profile_bundle
 from .expressions import FieldExpression, FUNCTIONS, TENSOR_ATTRIBUTES
+from .sections import SectionNodes
 
 
 class QtInteractiveViewer(InteractiveViewer):
@@ -152,6 +153,11 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.solution = self.combo("Solution", [], self.select_solution)
         self.solution.setVisible(bool(self.viewer.solution_paths))
         self.result = self.combo("Result", [], self.select_result)
+        self.section_z = QtWidgets.QLineEdit()
+        self.section_z.setToolTip("Coordinate of the XY section through a tetrahedral mesh.")
+        self.form.addRow("Section z", self.section_z)
+        self.section_button = self.button("Apply section", self.apply_section)
+        self.section_z.returnPressed.connect(lambda: self.run_action(self.apply_section))
         self.button("New field…", self.open_calculated_field).setToolTip(
             "Create or edit a calculated field using an arithmetic formula.")
         self.location = self.combo("Location", [], self.select_location)
@@ -345,6 +351,12 @@ class GidMainWindow(QtWidgets.QMainWindow):
             widget.setValue(value)
             widget.blockSignals(False)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
+        has_section = isinstance(v.all_nodes, SectionNodes)
+        self.section_z.setVisible(has_section)
+        self.form.labelForField(self.section_z).setVisible(has_section)
+        self.section_button.setVisible(has_section)
+        if has_section and not self.section_z.hasFocus():
+            self.section_z.setText(str(v.all_nodes.z))
         if not self.profile_x.hasFocus():
             self.profile_x.setText(str(v.profile_x))
         if not self.profile_path.hasFocus():
@@ -425,6 +437,12 @@ class GidMainWindow(QtWidgets.QMainWindow):
             self.viewer.all_nodes, self.viewer.line_meshes, x, self.viewer.x_tol)
         self.viewer.show_profile = True
         self.redraw()
+
+    def apply_section(self):
+        self.timer.stop()
+        self.viewer.set_section_z(float(self.section_z.text()))
+        self.viewer.update_plot()
+        self.toolbar.update()
 
     def inspect_typed(self):
         coordinates = self.coordinate.text().split(",")

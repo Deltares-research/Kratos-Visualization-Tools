@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
 from .calculations import build_node_arrays, build_scalar_field_from_values, project_element_to_nodes, triangulation_from_connectivity
-from .models import ResultHeader, SolutionData
+from .models import ResultHeader, SolutionData, parse_result_step
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
+from .sections import SectionNodes, section_gauss_values, section_nodal_values
 
 
 def compare_result_names(first_headers: Sequence[ResultHeader], second_headers: Sequence[ResultHeader]) -> Tuple[List[str], List[str], List[str]]:
@@ -31,7 +32,7 @@ def find_best_location(headers: Sequence[ResultHeader], result_name: str) -> Opt
     return None
 
 
-def pick_step(headers: Sequence[ResultHeader], result_name: str, requested_step: str, location: Optional[str]) -> Tuple[int, str]:
+def pick_step(headers: Sequence[ResultHeader], result_name: str, requested_step: str, location: Optional[str]) -> Tuple[int | float, str]:
     """Pick timestep; auto-detect location if not specified. Returns (step, actual_location)."""
     if location is None:
         location = find_best_location(headers, result_name)
@@ -50,9 +51,9 @@ def pick_step(headers: Sequence[ResultHeader], result_name: str, requested_step:
         return max(candidates), location
 
     try:
-        step = int(float(requested_step))
+        step = parse_result_step(requested_step)
     except ValueError as exc:
-        raise ValueError(f"Invalid step '{requested_step}'. Use integer or 'latest'.") from exc
+        raise ValueError(f"Invalid step '{requested_step}'. Use a number or 'latest'.") from exc
 
     if step not in set(candidates):
         raise ValueError(f"Step {step} not found for result '{result_name}' at location '{location}'.")
@@ -168,7 +169,8 @@ def load_result_values(
     requested_location: Optional[str],
     surface_elements: Sequence[Tuple[int, List[int]]] = (),
     line_meshes: Sequence[Tuple[str, set, list]] = (),
-) -> Tuple[int, str, str, Dict[int, np.ndarray]]:
+    section_nodes: Optional[SectionNodes] = None,
+) -> Tuple[int | float, str, str, Dict[int, np.ndarray]]:
     """Load result values and project Gauss-point data to nodes when required."""
     try:
         step, location = pick_step(headers, result_name, requested_step, requested_location)
@@ -178,7 +180,11 @@ def load_result_values(
         step, location = pick_step(headers, result_name, requested_step, None)
 
     result_type, values = load_values(res_path, result_name, step, location)
-    if location == "OnGaussPoints":
+    if section_nodes is not None and location == "OnGaussPoints":
+        values = section_gauss_values(surface_elements, values)
+    elif section_nodes is not None:
+        values = section_nodal_values(section_nodes, values)
+    elif location == "OnGaussPoints":
         line_elements = []
         for _, _, elements in line_meshes:
             line_elements.extend(elements)
@@ -207,6 +213,7 @@ def load_solution_field(
         requested_location,
         solution.surface_elements,
         solution.line_meshes,
+        solution.all_nodes if isinstance(solution.all_nodes, SectionNodes) else None,
     )
 
     node_ids, id_to_pos, points = build_node_arrays(solution.all_nodes)

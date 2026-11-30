@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -30,6 +31,13 @@ VECTOR_COMPONENTS = ("x", "y", "z", "magnitude")
 TENSOR_COMPONENTS = ("xx", "xy", "yx", "yy", "trace", "magnitude")
 
 
+def parse_result_step(value: str) -> int | float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Result time must be finite.")
+    return int(number) if number.is_integer() else number
+
+
 @dataclass
 class MeshBlock:
     name: str
@@ -42,7 +50,7 @@ class MeshBlock:
 @dataclass
 class ResultHeader:
     name: str
-    step: int
+    step: int | float
     result_type: str
     location: str
     gauss_points: Optional[str]

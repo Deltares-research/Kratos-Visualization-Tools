@@ -6,6 +6,7 @@ import visualize_gid_results as viz
 from conftest import (
     write_mesh,
     write_results,
+    write_tetrahedral_case,
 )
 
 
@@ -24,6 +25,16 @@ def test_scan_and_load_results_support_steps_and_result_types(tmp_path):
     result_type, values = viz.load_values(result_path, "DISPLACEMENT", 2, "OnNodes")
     assert result_type == "Vector"
     np.testing.assert_allclose(values[1], [3.0, 4.0])
+
+
+def test_fractional_result_times_are_distinct(tmp_path):
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    headers = viz.scan_result_headers(result)
+    assert [header.step for header in headers] == [1, 1.5, 2.5]
+    assert viz.pick_step(headers, "PRESSURE", "1.5", None) == (1.5, "OnNodes")
+    assert viz.load_values(result, "PRESSURE", 1.5, "OnNodes")[1][1][0] == 10
+    assert viz.pick_step(headers, "PRESSURE", "latest", None) == (2.5, "OnNodes")
 
 
 def test_pick_step_prefers_nodes_and_validates_requests():

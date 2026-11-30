@@ -163,6 +163,18 @@ triangulation, including for profile sampling.
 `Linear` mesh blocks are used to detect vertical profile lines and to locate line-based
 Gauss-point results.
 
+For a mesh of four-node tetrahedra, the viewer cuts an XY section at the minimum
+z coordinate by default (the front face of the semi-Muskat column). In the
+desktop viewer (`--gui`), enter a coordinate in **Section z** and click
+**Apply section**. For the 1 m deep column, use `0`, `0.5`, and `1` for the
+front, middle, and back. Other positions inside the mesh are supported. Nodal
+fields are linearly interpolated along tetrahedron edges. Gauss-point fields
+are displayed approximately: each intersected element's Gauss-point values are
+averaged, then averaged at shared section vertices. Only four-node tetrahedra
+are supported for this section view; line meshes and `--active` filtering are
+not supported on it. The comparison and keyboard viewers show the default front
+section but do not offer the z control.
+
 ## Usage
 
 On Windows, drag a mesh or results file onto `visualize_gid_results.bat`, or

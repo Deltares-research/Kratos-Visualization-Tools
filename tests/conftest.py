@@ -88,6 +88,25 @@ def mesh_file(tmp_path):
     return path
 
 
+def write_tetrahedral_case(mesh_path, result_path):
+    mesh_path.write_text(
+        'MESH "Tetrahedra" dimension 3 ElemType Tetrahedra Nnode 4\n'
+        'Coordinates\n'
+        '1 0 0 0\n2 1 0 0\n3 0 1 0\n4 1 1 0\n'
+        '5 0 0 1\n6 1 0 1\n7 0 1 1\n8 1 1 1\n'
+        'End Coordinates\nElements\n'
+        '1 1 2 4 8 1\n2 1 4 3 8 1\n3 1 3 7 8 1\n'
+        '4 1 7 5 8 1\n5 1 5 6 8 1\n6 1 6 2 8 1\n'
+        'End Elements\n', encoding="utf-8")
+    values = (0, 2, 3, 5, 4, 6, 7, 9)
+    with result_path.open("w", encoding="utf-8") as result:
+        for time, offset in ((1.0, 0), (1.5, 10), (2.5, 20)):
+            result.write(f'Result "PRESSURE" "Kratos" {time} Scalar OnNodes\nValues\n')
+            for node, value in enumerate(values, 1):
+                result.write(f"{node} {value + offset}\n")
+            result.write("End Values\n")
+
+
 def write_mesh(path):
     path.write_text(
         'MESH "Surface" dimension 2 ElemType Triangle Nnode 3\n'

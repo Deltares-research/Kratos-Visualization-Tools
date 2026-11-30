@@ -8,6 +8,7 @@ from conftest import (
     write_results,
     write_second_mesh,
     write_second_results,
+    write_tetrahedral_case,
 )
 
 
@@ -22,6 +23,51 @@ def test_parse_mesh_collects_blocks_and_plot_connectivity(tmp_path):
     assert surface_elements == [(10, [1, 2, 3])]
     assert line_meshes == [("Profile", {1, 3}, [(20, [1, 3], 1)])]
     assert block_nodes == {"Surface": {1, 2, 3}, "Profile": {1, 3}}
+
+
+@pytest.mark.parametrize("z", [0.0, 0.3, 0.5, 1.0])
+def test_tetrahedral_section_interpolates_field_and_covers_plane(tmp_path, z):
+    from kratos_visualization_tools.gid.sections import section_nodal_values
+
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    nodes, triangles, _, _, _ = viz.parse_post_msh(mesh, z)
+    _, values = viz.load_values(result, "PRESSURE", 1, "OnNodes")
+    section_values = section_nodal_values(nodes, values)
+
+    assert nodes.z == z
+    for node, (x, y, section_z) in nodes.items():
+        assert section_z == z
+        assert section_values[node][0] == pytest.approx(2 * x + 3 * y + 4 * z)
+    area = 0.0
+    for a, b, c in triangles:
+        ax, ay, _ = nodes[a]
+        bx, by, _ = nodes[b]
+        cx, cy, _ = nodes[c]
+        area += abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2
+    assert area == pytest.approx(1.0)
+
+
+def test_tetrahedral_section_defaults_to_front_and_rejects_outside(tmp_path):
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    nodes, triangles, _, _, _ = viz.parse_post_msh(mesh)
+    assert nodes.z == 0
+    assert triangles
+    with pytest.raises(ValueError, match="between"):
+        viz.parse_post_msh(mesh, 1.01)
+
+
+def test_tetrahedral_section_averages_gauss_values(tmp_path):
+    from kratos_visualization_tools.gid.sections import section_gauss_values
+
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    nodes, _, elements, _, _ = viz.parse_post_msh(mesh, 0.3)
+    values = {element: np.array([[1.0], [3.0], [5.0], [7.0]]) for element, _ in elements}
+    projected = section_gauss_values(elements, values)
+    assert set(projected) == set(nodes)
+    assert all(value == pytest.approx([4.0]) for value in projected.values())
 
 
 def test_parse_mesh_recovers_nodes_without_coordinates_and_splits_quadrilateral(tmp_path):

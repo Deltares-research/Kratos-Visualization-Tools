@@ -154,6 +154,8 @@ The comparison sidebar provides:
 
 The comparison window uses the same field loading, interpolation, difference,
 profile, and inspection calculations as the existing comparison viewer.
+Isolines are enabled initially in comparison mode, including from the workflow
+chooser; `--isolines` controls their initial visibility for single solutions.
 Its Matplotlib toolbar supplies pan/zoom without triggering coordinate inspection.
 Single-solution color ranges remain automatic; `--vmin` and `--vmax` are
 accepted with `--gui` only in comparison mode.

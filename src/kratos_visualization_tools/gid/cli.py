@@ -207,6 +207,7 @@ def main():
             "profile_path": profile_path,
             "profile": args.profile,
             "isolines": args.isolines,
+            "comparison_show_isolines": args.initial_show_isolines,
             "isoline_labels": args.isoline_labels,
             "contour_levels": args.contour_levels,
             "colormap": args.colormap,

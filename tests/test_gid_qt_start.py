@@ -11,7 +11,10 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtWidgets
 
-from conftest import write_mesh, write_results, write_second_mesh, write_second_results
+from conftest import (
+    write_mesh, write_results, write_second_mesh, write_second_results,
+    write_tetrahedral_case,
+)
 from kratos_visualization_tools.gid import cli
 from kratos_visualization_tools.gid.qt_start import GidStartWindow
 
@@ -110,7 +113,8 @@ def test_cli_opens_chooser_without_solution(monkeypatch, app):
         "result": "WATER_PRESSURE", "step": "latest", "location": None,
         "component": "magnitude", "tensor_component": "trace",
         "profile_x": 18.0, "profile_path": None, "profile": True,
-        "isolines": False, "isoline_labels": False, "contour_levels": 12,
+        "isolines": False, "comparison_show_isolines": True,
+        "isoline_labels": False, "contour_levels": 12,
         "colormap": None, "comparison_style": "background+isolines",
         "show_mesh": False, "show_gradient": False,
         "show_deformation": False, "deformation_scale": 1.0,
@@ -159,6 +163,46 @@ def test_comparison_pickers_launch_comparison_window(tmp_path, start_window, mon
     assert calls[0]["second"].msh_path == second_mesh
     assert calls[0]["initial_result"] == "DISPLACEMENT"
     assert directories == [str(Path.cwd()), str(tmp_path)]
+
+
+@pytest.mark.parametrize("single_isolines", [False, True])
+def test_cli_chooser_keeps_comparison_isolines_enabled(
+        tmp_path, monkeypatch, app, single_isolines):
+    from kratos_visualization_tools.gid import qt_start
+    from kratos_visualization_tools.gid.qt_comparison import GidComparisonWindow
+    from matplotlib.tri import TriContourSet
+
+    mesh = tmp_path / "model.post.msh"
+    write_tetrahedral_case(mesh, tmp_path / "model.post.res")
+    calls = []
+    windows = []
+
+    def open_chooser(defaults):
+        windows.append(GidStartWindow(defaults))
+
+    monkeypatch.setattr(qt_start, "render_gid_start_gui", open_chooser)
+    monkeypatch.setattr(qt_start, "render_plot_gui", lambda **options: calls.append(options))
+    monkeypatch.setattr(qt_start, "render_comparison_gui", lambda **options: calls.append(options))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(mesh), ""))
+    args = ["gid", "--gui"] + (["--isolines"] if single_isolines else [])
+    monkeypatch.setattr(sys, "argv", args)
+    cli.main()
+    try:
+        windows[0].open_single()
+        windows[0].open_comparison()
+        assert calls[0]["show_isolines"] is single_isolines
+        assert calls[1]["initial_show_isolines"] is True
+        comparison = GidComparisonWindow(**calls[1])
+        try:
+            contours = [artist for artist in comparison.viewer.ax0.collections
+                        if isinstance(artist, TriContourSet)]
+            assert contours
+            assert any(path.vertices.size for contour in contours for path in contour.get_paths())
+        finally:
+            comparison.close()
+    finally:
+        windows[0].close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def test_folder_picker_discovers_pairs(tmp_path, start_window, monkeypatch):

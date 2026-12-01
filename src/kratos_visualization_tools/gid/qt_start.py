@@ -196,7 +196,7 @@ class GidStartWindow(QtWidgets.QMainWindow):
                 "contour_levels": self.defaults.get("contour_levels", 12),
                 "show_isoline_labels": self.defaults.get("isoline_labels", False),
                 "initial_show_mesh": self.defaults.get("show_mesh", False),
-                "initial_show_isolines": self.defaults.get("isolines", True),
+                "initial_show_isolines": self.defaults.get("comparison_show_isolines", True),
                 "profile_path": self.defaults.get("profile_path"),
             }
             render_comparison_gui(**options)

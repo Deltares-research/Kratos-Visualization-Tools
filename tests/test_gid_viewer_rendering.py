@@ -64,6 +64,33 @@ def test_interactive_viewer_update_plot_refreshes_mesh(tmp_path):
         close_viewer_figures(viewer)
 
 
+def test_quad8_mesh_and_deformation_draw_element_boundary(tmp_path):
+    nodes = {
+        1: (0, 0, 0), 2: (2, 0, 0), 3: (2, 2, 0), 4: (0, 2, 0),
+        5: (1, -0.5, 0), 6: (2, 1, 0), 7: (1, 2, 0), 8: (0, 1, 0),
+    }
+    viewer = make_single_viewer(
+        tmp_path, all_nodes=nodes, surface_elements=[(10, list(nodes))],
+        triangles=[(1, 5, 8), (2, 6, 5), (3, 7, 6), (4, 8, 7),
+                   (5, 6, 7), (5, 7, 8)],
+        initial_result="DISPLACEMENT", initial_show_mesh=True,
+        initial_show_deformation=True, initial_deformation_scale=2,
+    )
+    try:
+        mesh = next(line for line in viewer.ax0.lines if line.get_color() == "black")
+        deformed = next(line for line in viewer.ax0.lines if line.get_color() == "tab:red")
+        expected = np.array([nodes[n][:2] for n in (1, 5, 2, 6, 3, 7, 4, 8, 1)])
+        assert len(mesh.get_xdata()) == len(deformed.get_xdata()) == 10
+        assert np.isnan(mesh.get_xdata()[-1]) and np.isnan(deformed.get_xdata()[-1])
+        np.testing.assert_allclose(np.column_stack(mesh.get_data())[:9], expected)
+        expected[0] += [6, 8]
+        expected[2] += [0, 4]
+        expected[-1] += [6, 8]
+        np.testing.assert_allclose(np.column_stack(deformed.get_data())[:9], expected)
+    finally:
+        close_viewer_figures(viewer)
+
+
 def test_interactive_viewer_update_plot_refreshes_gradient(tmp_path):
     viewer = make_single_viewer(tmp_path, initial_location=None)
     try:

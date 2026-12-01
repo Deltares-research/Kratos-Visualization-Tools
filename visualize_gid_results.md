@@ -173,6 +173,9 @@ The script accepts a base path, a mesh path or a result path. It recognizes thes
 Mesh blocks with `Triangle` and `Quadrilateral` elements are used for the surface plot.
 Eight- and nine-node quadrilaterals use all their nodes in a piecewise linear
 triangulation, including for profile sampling.
+Mesh and deformed-mesh overlays show element boundaries rather than the
+internal interpolation triangles; six-node triangles and eight- and nine-node
+quadrilateral edges pass through midside nodes.
 `Linear` mesh blocks are used to detect vertical profile lines and to locate line-based
 Gauss-point results.
 

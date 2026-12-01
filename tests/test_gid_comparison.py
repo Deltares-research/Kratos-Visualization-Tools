@@ -320,6 +320,27 @@ def test_comparison_mesh_toggle_updates_lines(tmp_path):
         close_viewer_figures(viewer)
 
 
+def test_comparison_mesh_shows_quad_boundaries_without_diagonals(tmp_path):
+    first, second = load_comparison_solutions(tmp_path)
+    first.all_nodes = {
+        1: (0, 0, 0), 2: (2, 0, 0), 3: (2, 2, 0), 4: (0, 2, 0),
+        5: (1, -0.5, 0), 6: (2, 1, 0), 7: (1, 2, 0), 8: (0, 1, 0),
+    }
+    first.surface_elements = [(10, list(first.all_nodes))]
+    first.triangles = [(1, 5, 8), (2, 6, 5), (3, 7, 6), (4, 8, 7),
+                       (5, 6, 7), (5, 7, 8)]
+    viewer = make_comparison_viewer(
+        first, second, initial_show_mesh=True, show_domain_edge=False,
+    )
+    try:
+        mesh = next(line for line in viewer.ax0.lines if line.get_color() == "tab:blue")
+        expected = [first.all_nodes[n][:2] for n in (1, 5, 2, 6, 3, 7, 4, 8, 1)]
+        assert len(mesh.get_xdata()) == 10 and np.isnan(mesh.get_xdata()[-1])
+        np.testing.assert_allclose(np.column_stack(mesh.get_data())[:9], expected)
+    finally:
+        close_viewer_figures(viewer)
+
+
 def make_comparison_viewer(first, second, **overrides):
     options = {
         "initial_result": "PRESSURE",

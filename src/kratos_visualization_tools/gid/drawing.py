@@ -9,6 +9,31 @@ import numpy as np
 import matplotlib.tri as mtri
 
 
+def draw_element_mesh(ax, elements, id_to_pos, xy, *, section=False, **style):
+    """Draw element perimeters, not the triangles used for interpolation."""
+    indices = []
+    for _, nodes in elements:
+        if section or len(nodes) in (3, 4):
+            boundary = nodes
+        elif len(nodes) == 6:
+            boundary = [nodes[i] for i in (0, 3, 1, 4, 2, 5)]
+        elif len(nodes) in (8, 9):
+            boundary = [nodes[i] for i in (0, 4, 1, 5, 2, 6, 3, 7)]
+        elif len(nodes) == 10:
+            boundary = nodes[:3]
+        else:
+            continue
+        if len(boundary) < 3 or any(node not in id_to_pos for node in boundary):
+            continue
+        indices.extend(id_to_pos[node] for node in boundary)
+        indices.extend((id_to_pos[boundary[0]], -1))
+
+    if not indices:
+        return []
+    coordinates = np.vstack((xy, [np.nan, np.nan]))[indices]
+    return ax.plot(coordinates[:, 0], coordinates[:, 1], **style)
+
+
 def draw_scalar_isolines(
     ax,
     tri: Optional[mtri.Triangulation],

@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
-import matplotlib.tri as mtri
 from matplotlib import animation
 from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, compute_nodal_gradient, field_scalar_value, finite_difference_gradient, reduce_result_value, sample_profile_path_from_triangulation, sample_vertical_profile_from_triangulation, tensor_component, triangulation_from_connectivity, vector_component
 from .exports import build_output_path, build_result_export_path
 from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
-from .drawing import draw_scalar_isolines
+from .drawing import draw_element_mesh, draw_scalar_isolines
 from .results import load_result_values, pick_step
 from .sections import SectionNodes, tetrahedral_section
 
@@ -661,7 +660,11 @@ class InteractiveViewer:
             )
 
         if self.show_mesh and self.tri is not None:
-            self.ax0.triplot(self.tri, color="black", linewidth=0.3, alpha=0.35)
+            draw_element_mesh(
+                self.ax0, self.surface_elements, self.id_to_pos, self.xy,
+                section=isinstance(self.all_nodes, SectionNodes),
+                color="black", linewidth=0.3, alpha=0.35,
+            )
 
         if (
             self.show_deformation
@@ -677,11 +680,9 @@ class InteractiveViewer:
             deformed_xy = plot_xy.copy()
             deformed_xy[:, 0] += self.deformation_scale * displacement_x
             deformed_xy[:, 1] += self.deformation_scale * displacement_y
-            deformed_tri = mtri.Triangulation(
-                deformed_xy[:, 0], deformed_xy[:, 1], self.tri.triangles
-            )
-            self.ax0.triplot(
-                deformed_tri,
+            draw_element_mesh(
+                self.ax0, self.surface_elements, self.id_to_pos, deformed_xy,
+                section=isinstance(self.all_nodes, SectionNodes),
                 color="tab:red",
                 linewidth=0.9,
                 alpha=0.85,

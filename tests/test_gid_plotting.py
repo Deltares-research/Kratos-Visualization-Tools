@@ -1,6 +1,7 @@
 import numpy as np
 
 import visualize_gid_results as viz
+from kratos_visualization_tools.gid.drawing import draw_element_mesh
 
 from conftest import (
     write_mesh,
@@ -151,5 +152,26 @@ def test_draw_triangulation_boundary_excludes_internal_edges():
         artists = viz.draw_triangulation_boundary(axis, tri)
         assert len(artists) == 4
         assert all(artist.get_color() == "dimgray" for artist in artists)
+    finally:
+        viz.plt.close(figure)
+
+
+def test_element_mesh_outlines_mixed_elements_and_section_polygons():
+    figure, axis = viz.plt.subplots()
+    try:
+        xy = np.column_stack((np.arange(1, 10), np.zeros(9)))
+        positions = {node: node - 1 for node in range(1, 10)}
+        elements = [(1, [1, 2, 3]), (2, [1, 2, 3, 4]),
+                    (3, [1, 2, 3, 4, 5, 6]), (4, list(range(1, 10)))]
+        line, = draw_element_mesh(axis, elements, positions, xy)
+        expected = [1, 2, 3, 1, np.nan, 1, 2, 3, 4, 1, np.nan,
+                    1, 4, 2, 5, 3, 6, 1, np.nan,
+                    1, 5, 2, 6, 3, 7, 4, 8, 1, np.nan]
+        np.testing.assert_equal(line.get_xdata(), expected)
+
+        section_line, = draw_element_mesh(
+            axis, [(5, [1, 2, 3, 4])], positions, xy, section=True
+        )
+        np.testing.assert_equal(section_line.get_xdata(), [1, 2, 3, 4, 1, np.nan])
     finally:
         viz.plt.close(figure)

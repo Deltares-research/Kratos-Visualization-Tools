@@ -15,7 +15,7 @@ from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation
 from .models import SolutionData, parse_result_step
 from .parsing import detect_profile_nodes
-from .drawing import draw_scalar_isolines, draw_triangulation_boundary
+from .drawing import draw_element_mesh, draw_scalar_isolines, draw_triangulation_boundary
 from .sections import SectionNodes
 from .results import compare_result_names, load_result_values, load_solution_field
 
@@ -305,13 +305,17 @@ class ComparisonViewer:
             draw_triangulation_boundary(self.ax0, second_field["tri"], color="dimgray", linestyle="--")
 
         if self.show_mesh:
-            for field, color, line_style in (
-                (first_field, "tab:blue", "-"),
-                (second_field, "tab:red", "--"),
+            for solution, field, color, line_style in (
+                (self.solutions[0], first_field, "tab:blue", "-"),
+                (self.solutions[1], second_field, "tab:red", "--"),
             ):
                 if field["tri"] is not None:
-                    self.ax0.triplot(
-                        field["tri"], color=color, linestyle=line_style,
+                    draw_element_mesh(
+                        self.ax0, solution.surface_elements,
+                        {node: i for i, node in enumerate(field["node_ids"])},
+                        field["points"][:, :2],
+                        section=isinstance(solution.all_nodes, SectionNodes),
+                        color=color, linestyle=line_style,
                         linewidth=0.7, alpha=0.8,
                     )
 

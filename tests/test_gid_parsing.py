@@ -48,6 +48,34 @@ def test_tetrahedral_section_interpolates_field_and_covers_plane(tmp_path, z):
     assert area == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("axis", ["x", "y", "z"])
+@pytest.mark.parametrize("coordinate", [0.0, 0.3, 0.5, 1.0])
+def test_tetrahedral_sections_all_axes(tmp_path, axis, coordinate):
+    from kratos_visualization_tools.gid.sections import section_nodal_values, tetrahedral_section
+
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    original, _, _, _, _ = viz.parse_post_msh(mesh)
+    nodes, triangles, _ = tetrahedral_section(
+        original.source_nodes, original.tetrahedra, coordinate, axis=axis)
+    _, values = viz.load_values(result, "PRESSURE", 1, "OnNodes")
+    values = section_nodal_values(nodes, values)
+    normal = "xyz".index(axis)
+    horizontal, vertical = nodes.plot_axes
+    assert nodes.axis == axis and nodes.coordinate == coordinate
+    for node, point in nodes.items():
+        assert point[normal] == coordinate
+        assert values[node][0] == pytest.approx(sum(a * b for a, b in zip(point, (2, 3, 4))))
+    area = 0.0
+    for a, b, c in triangles:
+        p, q, r = nodes[a], nodes[b], nodes[c]
+        area += abs((q[horizontal] - p[horizontal]) * (r[vertical] - p[vertical])
+                    - (q[vertical] - p[vertical]) * (r[horizontal] - p[horizontal])) / 2
+    assert area == pytest.approx(1.0)
+    with pytest.raises(ValueError, match=f"Section {axis} must be between"):
+        tetrahedral_section(original.source_nodes, original.tetrahedra, 2, axis=axis)
+
+
 def test_tetrahedral_section_defaults_to_front_and_rejects_outside(tmp_path):
     mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
     write_tetrahedral_case(mesh, result)

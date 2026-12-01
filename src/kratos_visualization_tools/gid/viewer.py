@@ -277,7 +277,9 @@ class InteractiveViewer:
         self.update_plot()
 
     def _reset_view_bounds(self):
-        if self.solution_paths and hasattr(self, "folder_view_bounds"):
+        axes = self._plot_axes()
+        if (self.solution_paths and hasattr(self, "folder_view_bounds")
+                and getattr(self, "folder_view_axes", None) == axes):
             self.default_xlim, self.default_ylim = self.folder_view_bounds
             self.view_xlim = self.default_xlim
             self.view_ylim = self.default_ylim
@@ -290,9 +292,10 @@ class InteractiveViewer:
                 continue
             all_nodes, _, _, _, _ = parse_post_msh(msh_path)
             if all_nodes:
-                points = np.asarray(list(all_nodes.values()), dtype=float)
-                x_values.append(points[:, 0])
-                y_values.append(points[:, 1])
+                nodes = all_nodes.source_nodes if isinstance(all_nodes, SectionNodes) else all_nodes
+                points = np.asarray(list(nodes.values()), dtype=float)
+                x_values.append(points[:, axes[0]])
+                y_values.append(points[:, axes[1]])
 
         x_min = float(np.min(np.concatenate(x_values))) if x_values else 0.0
         x_max = float(np.max(np.concatenate(x_values))) if x_values else 1.0
@@ -306,29 +309,43 @@ class InteractiveViewer:
         self.default_ylim = (y_min, y_max)
         if self.solution_paths:
             self.folder_view_bounds = (self.default_xlim, self.default_ylim)
+            self.folder_view_axes = axes
         self.view_xlim = self.default_xlim
         self.view_ylim = self.default_ylim
 
+    def _plot_axes(self):
+        return self.all_nodes.plot_axes if isinstance(self.all_nodes, SectionNodes) else (0, 1)
+
+    def _profile_section_nodes(self):
+        if not isinstance(self.all_nodes, SectionNodes):
+            return self.all_nodes
+        a, b = self._plot_axes()
+        return {node: (point[a], point[b], 0.0) for node, point in self.all_nodes.items()}
+
     def set_section_z(self, z: float):
+        self.set_section("z", z)
+
+    def set_section(self, axis: str, coordinate: float):
         if not isinstance(self.all_nodes, SectionNodes):
             raise ValueError("This mesh does not have a tetrahedral section.")
         if self.active_filter is not None:
             raise ValueError("Changing sections with an active submodelpart is not supported.")
         section, triangles, elements = tetrahedral_section(
-            self.all_nodes.source_nodes, self.all_nodes.tetrahedra, z)
+            self.all_nodes.source_nodes, self.all_nodes.tetrahedra, coordinate, axis=axis)
         node_ids, id_to_pos, points = build_node_arrays(section)
-        tri = triangulation_from_connectivity(triangles, id_to_pos, points[:, :2])
+        xy = points[:, section.plot_axes]
+        tri = triangulation_from_connectivity(triangles, id_to_pos, xy)
         self.all_nodes = section
         self.triangles = triangles
         self.surface_elements = elements
         self.node_ids, self.id_to_pos, self.pts = node_ids, id_to_pos, points
-        self.xy = points[:, :2]
+        self.xy = xy
         self.tri = tri
         self.profile_nodes = detect_profile_nodes(
-            section, self.line_meshes, profile_x=self.profile_x, x_tol=self.x_tol)
+            self._profile_section_nodes(), self.line_meshes, profile_x=self.profile_x, x_tol=self.x_tol)
         self.gauss_points_by_id = {
-            eid: (sum(section[n][0] for n in nodes) / len(nodes),
-                  sum(section[n][1] for n in nodes) / len(nodes))
+            eid: tuple(sum(section[n][i] for n in nodes) / len(nodes)
+                       for i in section.plot_axes)
             for eid, nodes in elements
         }
         self.gauss_xy = np.asarray(list(self.gauss_points_by_id.values()), dtype=float).reshape(-1, 2)
@@ -338,10 +355,14 @@ class InteractiveViewer:
     def _switch_solution(self, offset: int):
         if len(self.solution_paths) < 2:
             return
-        self.solution_index = (self.solution_index + offset) % len(self.solution_paths)
-        msh_path, res_path = self.solution_paths[self.solution_index]
+        solution_index = (self.solution_index + offset) % len(self.solution_paths)
+        msh_path, res_path = self.solution_paths[solution_index]
         headers = scan_result_headers(res_path)
         all_nodes, triangles, surface_elements, line_meshes, _ = parse_post_msh(msh_path)
+        if isinstance(self.all_nodes, SectionNodes) and isinstance(all_nodes, SectionNodes):
+            all_nodes, triangles, surface_elements = tetrahedral_section(
+                all_nodes.source_nodes, all_nodes.tetrahedra,
+                self.all_nodes.coordinate, axis=self.all_nodes.axis)
         if not headers:
             raise RuntimeError(f"No parsable Result blocks found in {res_path}")
 
@@ -351,6 +372,7 @@ class InteractiveViewer:
             raise ValueError(
                 f"Calculated field '{self.current_result}' is unavailable in {res_path.name}: "
                 "its inputs have no common steps in this stage.")
+        self.solution_index = solution_index
         self.headers = headers
         self.res_path = res_path
         self.open_file_name = res_path.name
@@ -361,11 +383,11 @@ class InteractiveViewer:
         self.triangles = triangles
         self.surface_elements = surface_elements
         self.line_meshes = line_meshes
-        self.profile_nodes = detect_profile_nodes(
-            all_nodes, line_meshes, profile_x=self.profile_x, x_tol=self.x_tol
-        )
         self.node_ids, self.id_to_pos, self.pts = build_node_arrays(all_nodes)
-        self.xy = self.pts[:, :2]
+        self.xy = self.pts[:, self._plot_axes()]
+        self.profile_nodes = detect_profile_nodes(
+            self._profile_section_nodes(), line_meshes, profile_x=self.profile_x, x_tol=self.x_tol
+        )
         self.tri = triangulation_from_connectivity(triangles, self.id_to_pos, self.xy)
         self._reset_view_bounds()
         self.result_names = sorted(set(h.name for h in headers))
@@ -571,8 +593,9 @@ class InteractiveViewer:
                     continue
                 if is_vector:
                     scalar[pos] = vector_component(arr, self.current_component)
-                    ux[pos] = arr[0] if arr.size > 0 else np.nan
-                    uy[pos] = arr[1] if arr.size > 1 else np.nan
+                    horizontal, vertical = self._plot_axes()
+                    ux[pos] = arr[horizontal] if arr.size > horizontal else np.nan
+                    uy[pos] = arr[vertical] if arr.size > vertical else np.nan
                 elif result_type.lower() == "matrix":
                     scalar[pos] = field_scalar_value(arr, result_type, self.current_component, self.current_tensor_component)
                 else:
@@ -720,12 +743,12 @@ class InteractiveViewer:
                         self.tri, scalar, self.profile_x, y_min, y_max
                     )
                     self._set_profile_data(y_profile, v_profile, self.profile_x)
-                    self.ax0.axvline(self.profile_x, color="red", linewidth=1.0, alpha=0.7, label="Profile x")
+                    self.ax0.axvline(self.profile_x, color="red", linewidth=1.0, alpha=0.7, label=f"Profile {'xyz'[self._plot_axes()[0]]}")
                     self.ax0.legend(loc="best")
                     self.ax1.plot(v_profile, y_profile, "-", linewidth=1.5)
                     component_label = self._display_component_name(result_type, is_vector)
                     self.ax1.set_xlabel(f"{self.current_result} ({component_label})")
-                    self.ax1.set_ylabel("y")
+                    self.ax1.set_ylabel("xyz"[self._plot_axes()[1]])
                     self.ax1.set_title("Profile")
                     self.ax1.grid(True, alpha=0.3)
                     profile_drawn = True
@@ -737,11 +760,11 @@ class InteractiveViewer:
             if self.active_filter is not None:
                 sp_ids = [nid for nid in sp_ids if nid in self.active_filter.node_ids]
             if self.show_gradient:
-                sp_pts = np.array([self.all_nodes[nid] for nid in sp_ids], dtype=float) if sp_ids else np.empty((0, 3))
+                sp_pts = self.xy[[self.id_to_pos[nid] for nid in sp_ids]] if sp_ids else np.empty((0, 2))
                 sp_vals = np.array([scalar[self.id_to_pos[nid]] for nid in sp_ids], dtype=float) if sp_ids else np.array([])
             else:
                 sp_ids = [nid for nid in sp_ids if nid in values]
-                sp_pts = np.array([self.all_nodes[nid] for nid in sp_ids], dtype=float) if sp_ids else np.empty((0, 3))
+                sp_pts = self.xy[[self.id_to_pos[nid] for nid in sp_ids]] if sp_ids else np.empty((0, 2))
                 sp_vals = np.array([
                     vector_component(values[nid], self.current_component)
                     if is_vector
@@ -759,7 +782,7 @@ class InteractiveViewer:
                 self._set_profile_data(sp_pts[:, 1][order], sp_vals[order], None)
                 component_label = self._display_component_name(result_type, is_vector)
                 self.ax1.set_xlabel(f"{self.current_result} ({component_label})")
-                self.ax1.set_ylabel("y")
+                self.ax1.set_ylabel("xyz"[self._plot_axes()[1]])
                 self.ax1.set_title("Profile")
                 self.ax1.grid(True, alpha=0.3)
             else:
@@ -787,9 +810,11 @@ class InteractiveViewer:
     def _finalize_plot_layout(self, step: int | float):
         self.ax0.set_aspect("equal", adjustable="box")
         self.ax0.set_autoscale_on(False)
-        self.ax0.set_xlabel("x")
-        self.ax0.set_ylabel("y")
-        section_label = f", z={self.all_nodes.z:g}" if isinstance(self.all_nodes, SectionNodes) else ""
+        horizontal, vertical = self._plot_axes()
+        self.ax0.set_xlabel("xyz"[horizontal])
+        self.ax0.set_ylabel("xyz"[vertical])
+        section_label = (f", {self.all_nodes.axis}={self.all_nodes.coordinate:g}"
+                         if isinstance(self.all_nodes, SectionNodes) else "")
         self.ax0.set_title(f"{self.current_result} @ step {step}{section_label}")
         self.ax0.set_xlim(self.view_xlim)
         self.ax0.set_ylim(self.view_ylim)
@@ -1012,11 +1037,12 @@ class InteractiveViewer:
         except Exception:
             preferred_step = max(h.step for h in self.headers)
 
+        horizontal, vertical = ("xyz"[i] for i in self._plot_axes())
         lines = [
             "Nearest Node Inspection",
             "=======================",
-            f"Mouse click: x={click_x:.6g}, y={click_y:.6g}",
-            f"Nearest node: id={node_id}, x={node_x:.6g}, y={node_y:.6g}",
+            f"Mouse click: {horizontal}={click_x:.6g}, {vertical}={click_y:.6g}",
+            f"Nearest node: id={node_id}, {horizontal}={node_x:.6g}, {vertical}={node_y:.6g}",
             f"Distance: {dist:.6g}",
             "",
             "Results at nearest node:",
@@ -1086,9 +1112,10 @@ class InteractiveViewer:
         )
         self.fig.canvas.draw_idle()
 
+        horizontal, vertical = ("xyz"[i] for i in self._plot_axes())
         print(
-            f"{source} inspection at (x={click_x:.6g}, y={click_y:.6g}) -> nearest node {node_id} "
-            f"at (x={node_x:.6g}, y={node_y:.6g}), distance={dist:.6g}"
+            f"{source} inspection at ({horizontal}={click_x:.6g}, {vertical}={click_y:.6g}) -> nearest node {node_id} "
+            f"at ({horizontal}={node_x:.6g}, {vertical}={node_y:.6g}), distance={dist:.6g}"
         )
 
         report = self._build_node_report(click_x, click_y, node_id, node_x, node_y, dist)
@@ -1330,7 +1357,8 @@ class InteractiveViewer:
 
             with open(out_path, 'w', newline='') as f:
                 writer = csv.writer(f)
-                writer.writerow(['y_coordinate', 'value', 'gradient'])
+                profile_axis = "xyz"[self._plot_axes()[1]]
+                writer.writerow([f'{profile_axis}_coordinate', 'value', 'gradient'])
                 gradients = self.profile_gradients
                 if gradients is None or len(gradients) != len(self.profile_values):
                     gradients = finite_difference_gradient(self.profile_y_data, self.profile_values)
@@ -1386,8 +1414,8 @@ class InteractiveViewer:
                     "y",
                     "z",
                     "source_value",
-                    "gradient_x",
-                    "gradient_y",
+                    f"gradient_{'xyz'[self._plot_axes()[0]]}",
+                    f"gradient_{'xyz'[self._plot_axes()[1]]}",
                     "gradient_magnitude",
                 ])
 

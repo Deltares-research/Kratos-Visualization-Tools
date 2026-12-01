@@ -9,6 +9,7 @@ from uuid import uuid4
 import numpy as np
 
 from .results import resolve_mesh_result_paths
+from .sections import SectionNodes
 
 
 def save_profile_bundle(viewer, parent, *, include_difference=False):
@@ -64,6 +65,7 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
     xlabel = f"{viewer.current_result} ({component}; tensor: {tensor})"
     if gradient:
         xlabel += " gradient magnitude"
+    vertical_axis = ("xyz"[viewer._plot_axes()[1]] if not comparison else "y")
     metadata = {
         "mode": "comparison" if comparison else "single",
         "sources": sources, "result": viewer.current_result,
@@ -72,13 +74,16 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
         "gradient": gradient, "profile_x": viewer.profile_x,
         "profile_path": viewer.profile_path,
         "difference": "solution_2 - solution_1" if include_difference else None,
-        "coordinate": "distance_along_profile" if viewer.profile_path else "y",
+        "coordinate": "distance_along_profile" if viewer.profile_path else vertical_axis,
         "sampling": "current GiD viewer profile",
         "difference_interpolation": "linear on overlapping solution 2 coordinates"
         if include_difference else None,
     }
     if not comparison and viewer.current_result in getattr(viewer, "calculated_fields", {}):
         metadata["formula"] = viewer.calculated_fields[viewer.current_result]
+    if not comparison and isinstance(viewer.all_nodes, SectionNodes):
+        metadata["section_axis"] = viewer.all_nodes.axis
+        metadata["section_coordinate"] = viewer.all_nodes.coordinate
     series = [{
         "source": "csv", "file": "profile.csv", "x_column": "value",
         "y_column": "coordinate", "filter": {"series": key}, "label": label,
@@ -86,7 +91,7 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
     } for key, label, _ in profiles if key != "difference"]
     figures = [{
         "name": "profile.svg", "type": "single", "title": title,
-        "xlabel": xlabel, "ylabel": "Distance along profile" if viewer.profile_path else "y",
+        "xlabel": xlabel, "ylabel": "Distance along profile" if viewer.profile_path else vertical_axis,
         "series": series,
     }]
     if include_difference:

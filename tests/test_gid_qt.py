@@ -133,6 +133,96 @@ def test_tetrahedral_section_control_updates_plot_and_values(app, tmp_path, monk
         app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
+@pytest.mark.parametrize("axis,plot_axes,gradient", [
+    ("x", ("y", "z"), (3, 4)),
+    ("y", ("x", "z"), (2, 4)),
+    ("z", ("x", "y"), (2, 3)),
+])
+def test_section_axis_projects_geometry_vectors_and_gradient(app, tmp_path, axis, plot_axes, gradient):
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    with result.open("a", encoding="utf-8") as file:
+        file.write('Result "DISPLACEMENT" "Kratos" 1 Vector OnNodes\nValues\n')
+        for node in range(1, 9):
+            file.write(f"{node} 10 20 30\n")
+        file.write("End Values\n")
+    nodes, triangles, elements, lines, _ = parse_post_msh(mesh)
+    window = GidMainWindow(
+        headers=scan_result_headers(result), res_path=result, all_nodes=nodes,
+        triangles=triangles, surface_elements=elements, line_meshes=lines,
+        profile_nodes=set(), initial_result="PRESSURE", initial_step="1",
+        initial_location=None, profile_x=0.5, x_tol=0.35,
+        initial_tensor_component="trace", active_filter=None)
+    window.show()
+    try:
+        window.section_axis.setCurrentText(axis)
+        window.section_z.setText("0.3")
+        window.section_button.click()
+        v = window.viewer
+        assert v.all_nodes.axis == axis
+        assert (v.ax0.get_xlabel(), v.ax0.get_ylabel()) == plot_axes
+        assert f"{axis}=0.3" in v.ax0.get_title()
+        np.testing.assert_allclose(v.xy, v.pts[:, v.all_nodes.plot_axes])
+        report = v._build_node_report(0.2, 0.4, v.node_ids[0], 0.0, 0.0, 0.0)
+        assert f"Mouse click: {plot_axes[0]}=0.2, {plot_axes[1]}=0.4" in report
+        window.checks["show_profile"].click()
+        from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+        config = json.loads(save_profile_bundle(v, tmp_path).read_text())
+        assert config["metadata"]["coordinate"] == plot_axes[1]
+        assert config["metadata"]["section_axis"] == axis
+        assert config["figures"][0]["ylabel"] == plot_axes[1]
+        window.checks["show_profile"].click()
+        window.checks["show_gradient"].click()
+        np.testing.assert_allclose(v.current_field_grad_x, gradient[0], atol=1e-10)
+        np.testing.assert_allclose(v.current_field_grad_y, gradient[1], atol=1e-10)
+        export = tmp_path / "gradient.csv"
+        v.export_current_field_data(export, strict=True)
+        import csv
+        with export.open(newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert f"gradient_{plot_axes[0]}" in rows[0]
+        assert f"gradient_{plot_axes[1]}" in rows[0]
+        assert all(float(row[axis]) == pytest.approx(0.3) for row in rows)
+        window.checks["show_gradient"].click()
+        window.result.setCurrentText("DISPLACEMENT")
+        _, result_type, values = v._load_plot_data()
+        _, _, _, u, w, _ = v._compute_plot_arrays(result_type, values)
+        expected = [10, 20, 30]
+        np.testing.assert_allclose(u, expected[v.all_nodes.plot_axes[0]])
+        np.testing.assert_allclose(w, expected[v.all_nodes.plot_axes[1]])
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_section_axis_persists_when_switching_solutions(app, tmp_path):
+    first_mesh, first_result = tmp_path / "first.post.msh", tmp_path / "first.post.res"
+    second_mesh, second_result = tmp_path / "second.post.msh", tmp_path / "second.post.res"
+    write_tetrahedral_case(first_mesh, first_result)
+    write_tetrahedral_case(second_mesh, second_result)
+    nodes, triangles, elements, lines, _ = parse_post_msh(first_mesh)
+    window = GidMainWindow(
+        headers=scan_result_headers(first_result), res_path=first_result, all_nodes=nodes,
+        triangles=triangles, surface_elements=elements, line_meshes=lines,
+        profile_nodes=set(), initial_result="PRESSURE", initial_step="1",
+        initial_location=None, profile_x=0.5, x_tol=0.35,
+        initial_tensor_component="trace", active_filter=None,
+        solution_paths=[(first_mesh, first_result), (second_mesh, second_result)])
+    window.show()
+    try:
+        window.section_axis.setCurrentText("x")
+        window.section_z.setText("0.3")
+        window.section_button.click()
+        window.viewer._switch_solution(1)
+        assert window.viewer.all_nodes.axis == "x"
+        assert window.viewer.all_nodes.coordinate == 0.3
+        assert (window.viewer.ax0.get_xlabel(), window.viewer.ax0.get_ylabel()) == ("y", "z")
+        np.testing.assert_allclose(window.viewer.xy, window.viewer.pts[:, (1, 2)])
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
 def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
     from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle

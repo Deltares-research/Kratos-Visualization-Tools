@@ -7,27 +7,37 @@ import numpy as np
 
 
 class SectionNodes(dict):
-    def __init__(self, source_nodes, tetrahedra, z):
+    def __init__(self, source_nodes, tetrahedra, coordinate, axis):
         super().__init__()
         self.source_nodes = source_nodes
         self.tetrahedra = tetrahedra
-        self.z = z
+        self.axis = axis
+        self.coordinate = coordinate
+        self.plot_axes = tuple(i for i in range(3) if i != "xyz".index(axis))
         self.weights = {}
 
+    @property
+    def z(self):
+        return self.coordinate
 
-def tetrahedral_section(source_nodes, tetrahedra, z=None):
+
+def tetrahedral_section(source_nodes, tetrahedra, z=None, *, axis="z"):
+    if axis not in ("x", "y", "z"):
+        raise ValueError("Section axis must be x, y or z.")
+    normal = "xyz".index(axis)
+    plot_axes = tuple(i for i in range(3) if i != normal)
     used = {node for _, nodes in tetrahedra for node in nodes}
     if not used or not used.issubset(source_nodes):
         raise ValueError("Tetrahedral mesh has missing node coordinates.")
-    z_values = [source_nodes[node][2] for node in used]
-    minimum, maximum = min(z_values), max(z_values)
+    coordinates = [source_nodes[node][normal] for node in used]
+    minimum, maximum = min(coordinates), max(coordinates)
     if z is None:
         z = minimum
     z = float(z)
     if not math.isfinite(z) or not minimum <= z <= maximum:
-        raise ValueError(f"Section z must be between {minimum:g} and {maximum:g}.")
+        raise ValueError(f"Section {axis} must be between {minimum:g} and {maximum:g}.")
     tolerance = max(1.0, abs(minimum), abs(maximum), maximum - minimum) * 1.0e-10
-    section = SectionNodes(source_nodes, tetrahedra, z)
+    section = SectionNodes(source_nodes, tetrahedra, z, axis)
     first_virtual_id = min(0, min(source_nodes)) - 1
     vertices = {}
     triangles = []
@@ -45,17 +55,19 @@ def tetrahedral_section(source_nodes, tetrahedra, z=None):
         else:
             a, b = key
             pa, pb = source_nodes[a], source_nodes[b]
-            fraction = (z - pa[2]) / (pb[2] - pa[2])
+            fraction = (z - pa[normal]) / (pb[normal] - pa[normal])
             coordinates = tuple(pa[i] + fraction * (pb[i] - pa[i]) for i in range(3))
             node_id = first_virtual_id - len(vertices)
             weights = ((a, 1.0 - fraction), (b, fraction))
         vertices[key] = node_id
-        section[node_id] = (coordinates[0], coordinates[1], z)
+        coordinates = list(coordinates)
+        coordinates[normal] = z
+        section[node_id] = tuple(coordinates)
         section.weights[node_id] = weights
         return node_id
 
     for element_id, nodes in tetrahedra:
-        distance = {node: source_nodes[node][2] - z for node in nodes}
+        distance = {node: source_nodes[node][normal] - z for node in nodes}
         on_plane = [node for node in nodes if abs(distance[node]) <= tolerance]
         polygon = [vertex(node) for node in on_plane]
         for a, b in combinations(nodes, 2):
@@ -64,10 +76,11 @@ def tetrahedral_section(source_nodes, tetrahedra, z=None):
                 polygon.append(vertex(a, b))
         if len(polygon) < 3:
             continue
-        center_x = sum(section[node][0] for node in polygon) / len(polygon)
-        center_y = sum(section[node][1] for node in polygon) / len(polygon)
+        horizontal, vertical = plot_axes
+        center_x = sum(section[node][horizontal] for node in polygon) / len(polygon)
+        center_y = sum(section[node][vertical] for node in polygon) / len(polygon)
         polygon.sort(key=lambda node: math.atan2(
-            section[node][1] - center_y, section[node][0] - center_x))
+            section[node][vertical] - center_y, section[node][horizontal] - center_x))
         elements.append((element_id, polygon))
         for index in range(1, len(polygon) - 1):
             triangle = (polygon[0], polygon[index], polygon[index + 1])
@@ -77,7 +90,7 @@ def tetrahedral_section(source_nodes, tetrahedra, z=None):
                 triangles.append(triangle)
 
     if not triangles:
-        raise ValueError(f"The plane z={z:g} does not intersect tetrahedral faces.")
+        raise ValueError(f"The plane {axis}={z:g} does not intersect tetrahedral faces.")
     used_section_nodes = {node for triangle in triangles for node in triangle}
     for node in set(section) - used_section_nodes:
         del section[node]

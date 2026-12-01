@@ -165,15 +165,22 @@ Gauss-point results.
 
 For a mesh of four-node tetrahedra, the viewer cuts an XY section at the minimum
 z coordinate by default (the front face of the semi-Muskat column). In the
-desktop viewer (`--gui`), enter a coordinate in **Section z** and click
-**Apply section**. For the 1 m deep column, use `0`, `0.5`, and `1` for the
+desktop viewer (`--gui`), choose the normal direction under **Section axis**,
+enter a coordinate and click **Apply section**. The horizontal/vertical plot
+axes are Y/Z for X sections, X/Z for Y sections, and X/Y for Z sections. Profile and
+inspection coordinates use the displayed axes; vector arrows and deformation
+use their corresponding components. Gradient CSV coordinates remain in the
+original 3D system and gradient columns use the displayed axis names. In
+calculated fields, `grad_x` and `grad_y` refer to the horizontal and vertical
+plot directions, respectively.
+For the 1 m deep column, use `0`, `0.5`, and `1` for the
 front, middle, and back. Other positions inside the mesh are supported. Nodal
 fields are linearly interpolated along tetrahedron edges. Gauss-point fields
 are displayed approximately: each intersected element's Gauss-point values are
 averaged, then averaged at shared section vertices. Only four-node tetrahedra
 are supported for this section view; line meshes and `--active` filtering are
 not supported on it. The comparison and keyboard viewers show the default front
-section but do not offer the z control.
+section but do not offer the section controls.
 
 ## Usage
 

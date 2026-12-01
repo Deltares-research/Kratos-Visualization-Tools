@@ -153,9 +153,13 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.solution = self.combo("Solution", [], self.select_solution)
         self.solution.setVisible(bool(self.viewer.solution_paths))
         self.result = self.combo("Result", [], self.select_result)
+        self.section_axis = QtWidgets.QComboBox()
+        self.section_axis.addItems(["x", "y", "z"])
+        self.section_axis.setToolTip("Axis normal to the section plane.")
+        self.form.addRow("Section axis", self.section_axis)
         self.section_z = QtWidgets.QLineEdit()
-        self.section_z.setToolTip("Coordinate of the XY section through a tetrahedral mesh.")
-        self.form.addRow("Section z", self.section_z)
+        self.section_z.setToolTip("Coordinate along the selected section axis.")
+        self.form.addRow("Section coordinate", self.section_z)
         self.section_button = self.button("Apply section", self.apply_section)
         self.section_z.returnPressed.connect(lambda: self.run_action(self.apply_section))
         self.button("New field…", self.open_calculated_field).setToolTip(
@@ -352,11 +356,19 @@ class GidMainWindow(QtWidgets.QMainWindow):
             widget.blockSignals(False)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
         has_section = isinstance(v.all_nodes, SectionNodes)
+        self.section_axis.setVisible(has_section)
+        self.form.labelForField(self.section_axis).setVisible(has_section)
         self.section_z.setVisible(has_section)
         self.form.labelForField(self.section_z).setVisible(has_section)
         self.section_button.setVisible(has_section)
-        if has_section and not self.section_z.hasFocus():
-            self.section_z.setText(str(v.all_nodes.z))
+        if has_section:
+            self.section_axis.setCurrentText(v.all_nodes.axis)
+            if not self.section_z.hasFocus():
+                self.section_z.setText(str(v.all_nodes.coordinate))
+        horizontal, vertical = ("xyz"[i] for i in v._plot_axes())
+        self.form.labelForField(self.profile_x).setText(f"Profile {horizontal}")
+        self.profile_path.setPlaceholderText(f"{horizontal},{vertical};{horizontal},{vertical};… (blank = vertical)")
+        self.coordinate.setPlaceholderText(f"{horizontal},{vertical}")
         if not self.profile_x.hasFocus():
             self.profile_x.setText(str(v.profile_x))
         if not self.profile_path.hasFocus():
@@ -434,20 +446,21 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.viewer.profile_x = x
         self.viewer.profile_path = tuple(path) if path else None
         self.viewer.profile_nodes = detect_profile_nodes(
-            self.viewer.all_nodes, self.viewer.line_meshes, x, self.viewer.x_tol)
+            self.viewer._profile_section_nodes(), self.viewer.line_meshes, x, self.viewer.x_tol)
         self.viewer.show_profile = True
         self.redraw()
 
     def apply_section(self):
         self.timer.stop()
-        self.viewer.set_section_z(float(self.section_z.text()))
+        self.viewer.set_section(self.section_axis.currentText(), float(self.section_z.text()))
         self.viewer.update_plot()
         self.toolbar.update()
 
     def inspect_typed(self):
         coordinates = self.coordinate.text().split(",")
         if len(coordinates) != 2:
-            raise ValueError("Enter a coordinate as x,y.")
+            horizontal, vertical = ("xyz"[i] for i in self.viewer._plot_axes())
+            raise ValueError(f"Enter a coordinate as {horizontal},{vertical}.")
         x, y = map(float, coordinates)
         if not math.isfinite(x) or not math.isfinite(y):
             raise ValueError("Inspection coordinates must be finite.")

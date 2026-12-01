@@ -11,7 +11,7 @@ from matplotlib.figure import Figure
 from .comparison import ComparisonViewer
 from .config import parse_profile_path
 from .models import TENSOR_COMPONENTS, VECTOR_COMPONENTS
-from .qt_viewer import GidMainWindow, _render_gui
+from .qt_viewer import GidMainWindow, _model_summary, _render_gui
 
 
 class QtComparisonViewer(ComparisonViewer):
@@ -109,6 +109,7 @@ class GidComparisonWindow(GidMainWindow):
         plot.addWidget(self.viewer.canvas)
         layout.addLayout(plot, 1)
 
+        self.add_model_summary()
         for solution in self.viewer.solutions:
             label = QtWidgets.QLabel(solution.msh_path.name)
             label.setToolTip(str(solution.msh_path))
@@ -178,7 +179,17 @@ class GidComparisonWindow(GidMainWindow):
             lambda: self.open_profile_plotter(include_difference=True))
         self.sync_controls()
 
+    def model_summary_text(self):
+        return "\n\n".join(
+            f"{solution.label}\n"
+            + _model_summary(
+                solution.msh_path, solution.res_path, solution.all_nodes,
+                solution.surface_elements, solution.line_meshes, solution.headers)
+            for solution in self.viewer.solutions)
+
     def sync_controls(self):
+        if self.summary.isVisible():
+            self.summary.setPlainText(self.model_summary_text())
         v = self.viewer
         self.set_combo(self.result, v.result_names, v.current_result)
         locations = [

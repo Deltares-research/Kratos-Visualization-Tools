@@ -2,6 +2,7 @@
 
 import os
 import sys
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,6 +21,19 @@ def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def picker_settings(tmp_path, monkeypatch):
+    settings_type = QtCore.QSettings
+    settings_path = tmp_path / "picker.ini"
+
+    class IsolatedSettings(settings_type):
+        def __init__(self, *args):
+            super().__init__(str(settings_path), settings_type.Format.IniFormat)
+
+    monkeypatch.setattr(QtCore, "QSettings", IsolatedSettings)
+    return settings_path
+
+
 @pytest.fixture
 def start_window(app):
     window = GidStartWindow()
@@ -34,6 +48,54 @@ def test_chooser_exposes_three_workflows(start_window):
     assert start_window.single_button.text() == "View one solution"
     assert start_window.compare_button.text() == "Compare two solutions"
     assert start_window.folder_button.text() == "Browse a results folder"
+
+
+def test_picker_remembers_directory_across_windows(
+        start_window, app, tmp_path, monkeypatch):
+    chosen = tmp_path / "results"
+    chosen.mkdir()
+    mesh = chosen / "model.post.msh"
+    directories = []
+    selections = iter((str(mesh), "", ""))
+
+    def pick(*args):
+        directories.append(args[2])
+        return next(selections), ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", pick)
+    assert start_window._choose_solution("First") == mesh
+    assert start_window._choose_solution("Canceled") is None
+    reopened = GidStartWindow()
+    try:
+        assert reopened._choose_solution("Reopened") is None
+        assert directories == [str(Path.cwd()), str(chosen), str(chosen)]
+    finally:
+        reopened.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_picker_falls_back_when_saved_directory_is_missing(
+        start_window, tmp_path, monkeypatch):
+    start_window.settings.setValue("last_directory", str(tmp_path / "removed"))
+    directories = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (directories.append(args[2]) or "", ""))
+    assert start_window._choose_solution("Missing directory") is None
+    assert directories == [str(Path.cwd())]
+
+
+def test_picker_reports_settings_write_failure(start_window, tmp_path, monkeypatch):
+    errors = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (str(tmp_path / "model.post.res"), ""))
+    monkeypatch.setattr(
+        start_window.settings, "status", lambda: QtCore.QSettings.Status.AccessError)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: errors.append(args[2]))
+    assert start_window._choose_solution("Choose") == tmp_path / "model.post.res"
+    assert len(errors) == 1 and "Could not save the last used directory" in errors[0]
 
 
 def test_cli_opens_chooser_without_solution(monkeypatch, app):
@@ -80,8 +142,14 @@ def test_comparison_pickers_launch_comparison_window(tmp_path, start_window, mon
     write_second_mesh(second_mesh)
     write_second_results(second_result)
     selected = iter((str(first_mesh), str(second_mesh)))
+    directories = []
+
+    def pick(*args):
+        directories.append(args[2])
+        return next(selected), ""
+
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
-                        lambda *args: (next(selected), ""))
+                        pick)
     calls = []
     monkeypatch.setattr(qt_start, "render_comparison_gui",
                         lambda **options: calls.append(options))
@@ -90,6 +158,7 @@ def test_comparison_pickers_launch_comparison_window(tmp_path, start_window, mon
     assert calls[0]["first"].msh_path == first_mesh
     assert calls[0]["second"].msh_path == second_mesh
     assert calls[0]["initial_result"] == "DISPLACEMENT"
+    assert directories == [str(Path.cwd()), str(tmp_path)]
 
 
 def test_folder_picker_discovers_pairs(tmp_path, start_window, monkeypatch):
@@ -104,6 +173,12 @@ def test_folder_picker_discovers_pairs(tmp_path, start_window, monkeypatch):
     monkeypatch.setattr(qt_start, "render_plot_gui", lambda **options: calls.append(options))
     start_window.folder_button.click()
     assert calls[0]["solution_paths"] == [(mesh.resolve(), result.resolve())]
+    directories = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (directories.append(args[2]) or "", ""))
+    assert start_window._choose_solution("After browsing a folder") is None
+    assert directories == [str(tmp_path)]
 
 
 def test_empty_folder_reports_actionable_error(tmp_path, start_window, monkeypatch):

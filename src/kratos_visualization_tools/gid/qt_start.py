@@ -19,6 +19,7 @@ class GidStartWindow(QtWidgets.QMainWindow):
     def __init__(self, defaults=None):
         super().__init__()
         self.defaults = defaults or {}
+        self.settings = QtCore.QSettings("Kratos-Visualization-Tools", "GiD Results Viewer")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("GiD Results Viewer")
         self.setMinimumWidth(440)
@@ -58,12 +59,28 @@ class GidStartWindow(QtWidgets.QMainWindow):
         filename, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
             title,
-            str(Path.cwd()),
+            str(self._picker_directory()),
             "GiD mesh/results (*.post.msh *.post.res *.msh *.res);;"
             "GiD mesh (*.post.msh *.msh);;GiD results (*.post.res *.res);;"
             "All files (*)",
         )
-        return Path(filename) if filename else None
+        if not filename:
+            return None
+        path = Path(filename)
+        self._remember_directory(path.parent)
+        return path
+
+    def _picker_directory(self):
+        directory = Path(self.settings.value("last_directory", str(Path.cwd()), type=str))
+        return directory if directory.is_dir() else Path.cwd()
+
+    def _remember_directory(self, directory):
+        self.settings.setValue("last_directory", str(directory.resolve()))
+        self.settings.sync()
+        if self.settings.status() != QtCore.QSettings.Status.NoError:
+            self._show_error(RuntimeError(
+                "Could not save the last used directory. "
+                "Check access to the application settings location."))
 
     def _show_error(self, error):
         QtWidgets.QMessageBox.warning(self, "GiD Results Viewer", str(error))
@@ -188,9 +205,10 @@ class GidStartWindow(QtWidgets.QMainWindow):
 
     def open_folder(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Choose a folder containing GiD solutions", str(Path.cwd()))
+            self, "Choose a folder containing GiD solutions", str(self._picker_directory()))
         if not folder:
             return
+        self._remember_directory(Path(folder))
         try:
             if self.defaults.get("show_gradient") and self.defaults.get("show_deformation"):
                 raise ValueError(

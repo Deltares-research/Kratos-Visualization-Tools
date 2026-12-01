@@ -54,6 +54,21 @@ def window(app, options):
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
+def test_comparison_model_summary(window):
+    window.summary_button.click()
+    assert window.summary.isVisible() and window.summary.isReadOnly()
+    first, second = window.summary.toPlainText().split("\n\nsecond\n")
+    assert first.startswith("first\n")
+    for text, solution, count in zip(
+            (first, second), window.viewer.solutions, (2, 1)):
+        assert f"Mesh file: {solution.msh_path}" in text
+        assert f"Results file: {solution.res_path}" in text
+        assert "Nodes: 3" in text.splitlines()
+        assert f"Elements: {count}" in text.splitlines()
+    window.step.setCurrentText("1")
+    assert window.summary.isVisible()
+
+
 def test_comparison_controls_and_layout(window, app):
     v = window.viewer
     assert window.result.count() == 2

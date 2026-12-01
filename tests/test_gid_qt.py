@@ -52,6 +52,40 @@ def window(app, options):
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
+def test_model_summary_popup_and_folder_switch(window, tmp_path):
+    viewer = window.viewer
+    mesh = tmp_path / "second.post.msh"
+    result = tmp_path / "second.post.res"
+    write_second_mesh(mesh)
+    write_second_results(result)
+    viewer.solution_paths = (
+        (tmp_path / "model.post.msh", viewer.res_path), (mesh, result))
+    window.sync_controls()
+    assert str(tmp_path) not in window.windowTitle()
+    assert viewer.res_path.name in window.windowTitle()
+    window.summary_button.click()
+    assert window.summary.isVisible() and window.summary.isReadOnly()
+    text = window.summary.toPlainText()
+    assert f"Mesh file: {tmp_path / 'model.post.msh'}" in text
+    assert f"Results file: {viewer.res_path}" in text
+    for line in ("Nodes: 3", "Elements: 2", "Surface elements: 1", "Line elements: 1",
+                 "Result fields: 3", "DISPLACEMENT, PRESSURE, STRESS",
+                 "Locations: OnGaussPoints, OnNodes", "Time steps: 2",
+                 "Time range: 1 to 2"):
+        assert line in text.splitlines()
+    window.solution.setCurrentIndex(1)
+    text = window.summary.toPlainText()
+    assert f"Mesh file: {mesh}" in text
+    assert f"Results file: {result}" in text
+    assert "Elements: 1" in text.splitlines()
+    assert "Line elements: 0" in text.splitlines()
+    assert "Time steps: 1" in text.splitlines()
+    assert "DISPLACEMENT, PRESSURE, TEMPERATURE" in text.splitlines()
+    window.summary.close()
+    window.summary_button.click()
+    assert window.summary.isVisible()
+
+
 def test_selectors_and_controls(window, app):
     labels = {button.text() for button in window.findChildren(QtWidgets.QPushButton)}
     assert {"Previous step", "Next step"} <= labels
@@ -118,6 +152,14 @@ def test_tetrahedral_section_control_updates_plot_and_values(app, tmp_path, monk
             assert set(values) == set(viewer.all_nodes)
             for node, (x, y, _) in viewer.all_nodes.items():
                 assert values[node][0] == pytest.approx(2 * x + 3 * y + 4 * z)
+        window.summary_button.click()
+        text = window.summary.toPlainText().splitlines()
+        assert "Nodes: 8" in text
+        assert "Elements: 6" in text
+        assert "Tetrahedra: 6" in text
+        assert "Displayed section: z=0.3" in text
+        assert f"Section nodes: {len(viewer.all_nodes)}" in text
+        assert f"Section elements: {len(viewer.surface_elements)}" in text
         window.select_step("1.5")
         _, values = window.viewer._load_cached_values("PRESSURE", 1.5, "OnNodes")
         assert all(value[0] >= 10 for value in values.values())

@@ -48,6 +48,13 @@ keyboard-only browsing. Display controls expose mesh, gradients, isolines,
 labels, profiles, and displacement deformation. Image/settings and CSV exports
 are available through visible controls, and coordinate inspection displays a
 desktop report. **Previous step** and **Next step** browse time steps.
+The window title keeps only the filename. **Model summary** opens a selectable,
+read-only report with full mesh/result paths, node and element counts, available
+result fields, locations, and the time-step count/range. Counts describe the
+loaded mesh, not just the visible or active-filtered region; line elements are
+listed separately and included in the total. For tetrahedral models, original
+mesh counts and displayed-section counts are distinguished. The report follows
+folder solution changes; comparison mode includes both solutions.
 In folder mode, reaching a stage boundary moves to the previous stage's last
 step or the next stage's first step. Navigation wraps between the folder's
 first and last stages. With a single solution, it cycles through that file's
@@ -123,7 +130,11 @@ comparison. Run `python visualize_gid_results.py --gui` without an input to
 open the workflow chooser: **View one solution**, **Compare two solutions**,
 or **Browse a results folder**. The first two workflows let you select matching
 GiD mesh/result files through file dialogs. `--comparison` is an alias for
-`--compare`. Without `--gui`, the
+`--compare`. The start window remembers the last selected directory across
+application restarts and shares it between solution, comparison, and folder
+pickers. Canceling a picker leaves it unchanged. If that directory no longer
+exists, the picker starts in the current working directory instead.
+Without `--gui`, the
 existing keyboard-driven viewers remain the default. Listing, batch extraction,
 and static exports remain available without PySide6. `--gui` cannot be combined
 with `--list`, `--extract-json`, or static `--save` (unless `--interactive` is

@@ -21,6 +21,44 @@ from .viewer import InteractiveViewer
 from .profile_bundle import save_profile_bundle
 from .expressions import FieldExpression, FUNCTIONS, TENSOR_ATTRIBUTES
 from .sections import SectionNodes
+from .results import resolve_mesh_result_paths
+
+
+def _model_summary(mesh_path, result_path, nodes, elements, line_meshes, headers):
+    section = nodes if isinstance(nodes, SectionNodes) else None
+    source_nodes = section.source_nodes if section is not None else nodes
+    element_count = len(section.tetrahedra) if section is not None else len(elements)
+    line_count = sum(len(mesh_elements) for _, _, mesh_elements in line_meshes)
+    original_headers = [header for header in headers if header.header_line >= 0]
+    fields = sorted({header.name for header in original_headers})
+    steps = sorted({header.step for header in original_headers})
+    lines = [
+        f"Mesh file: {mesh_path.resolve()}",
+        f"Results file: {result_path.resolve()}",
+        "",
+        f"Nodes: {len(source_nodes)}",
+        f"Elements: {element_count + line_count}",
+        f"Line elements: {line_count}",
+    ]
+    if section is not None:
+        lines.extend([
+            f"Tetrahedra: {element_count}",
+            f"Displayed section: {section.axis}={section.coordinate:g}",
+            f"Section nodes: {len(section)}",
+            f"Section elements: {len(elements)}",
+        ])
+    else:
+        lines.append(f"Surface elements: {element_count}")
+    lines.extend([
+        "",
+        f"Result fields: {len(fields)}",
+        ", ".join(fields),
+        f"Locations: {', '.join(sorted({h.location for h in original_headers}))}",
+        f"Time steps: {len(steps)}",
+    ])
+    if steps:
+        lines.append(f"Time range: {steps[0]:g} to {steps[-1]:g}")
+    return "\n".join(lines)
 
 
 class QtInteractiveViewer(InteractiveViewer):
@@ -150,6 +188,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         plot.addWidget(self.viewer.canvas)
         layout.addLayout(plot, 1)
 
+        self.add_model_summary()
         self.solution = self.combo("Solution", [], self.select_solution)
         self.solution.setVisible(bool(self.viewer.solution_paths))
         self.result = self.combo("Result", [], self.select_result)
@@ -237,6 +276,29 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.form.addRow(widget)
         return widget
 
+    def add_model_summary(self):
+        self.summary = QtWidgets.QPlainTextEdit(self)
+        self.summary.setReadOnly(True)
+        self.summary.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
+        self.summary.setWindowFlag(QtCore.Qt.WindowType.Window)
+        self.summary.setWindowTitle("Model summary")
+        self.summary.resize(800, 550)
+        self.summary.hide()
+        self.summary_button = self.button("Model summary", self.show_model_summary)
+
+    def model_summary_text(self):
+        v = self.viewer
+        mesh_path = (v.solution_paths[v.solution_index][0] if v.solution_paths
+                     else resolve_mesh_result_paths(str(v.res_path))[0])
+        return _model_summary(
+            mesh_path, v.res_path, v.all_nodes, v.surface_elements, v.line_meshes, v.headers)
+
+    def show_model_summary(self):
+        self.summary.setPlainText(self.model_summary_text())
+        self.summary.show()
+        self.summary.raise_()
+        self.summary.activateWindow()
+
     def run_action(self, action):
         previous_state = self.viewer.__dict__.copy()
         try:
@@ -308,6 +370,8 @@ class GidMainWindow(QtWidgets.QMainWindow):
     def sync_controls(self):
         v = self.viewer
         current_step = v.get_current_step()
+        if self.summary.isVisible():
+            self.summary.setPlainText(self.model_summary_text())
         self.setWindowTitle(f"GiD Viewer — {v.open_file_name}")
         self.solution.blockSignals(True)
         self.solution.clear()

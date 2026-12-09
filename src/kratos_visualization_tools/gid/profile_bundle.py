@@ -38,8 +38,13 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
     else:
         if viewer.profile_y_data is None or viewer.profile_values is None:
             raise ValueError("No profile data. Enable Profile and choose a usable profile.")
-        profiles.append(("solution_1", viewer.res_path.stem,
-                         (viewer.profile_y_data, viewer.profile_values)))
+        wall_profiles = getattr(viewer, "wall_profiles", ())
+        if wall_profiles:
+            profiles.extend((f"wall_{index + 1}", label, (coordinates, values))
+                            for index, (label, coordinates, values) in enumerate(wall_profiles))
+        else:
+            profiles.append(("solution_1", viewer.res_path.stem,
+                             (viewer.profile_y_data, viewer.profile_values)))
         mesh, results = resolve_mesh_result_paths(str(viewer.res_path))
         sources.append({
             "label": viewer.res_path.stem, "mesh": str(mesh), "results": str(results),
@@ -66,6 +71,10 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
     if gradient:
         xlabel += " gradient magnitude"
     vertical_axis = ("xyz"[viewer._plot_axes()[1]] if not comparison else "y")
+    wall = getattr(viewer, "profile_wall", None)
+    all_walls = getattr(viewer, "profile_all_walls", False)
+    coordinate = (viewer.profile_coordinate_label if wall is not None or all_walls else
+                  "distance_along_profile" if viewer.profile_path else vertical_axis)
     metadata = {
         "mode": "comparison" if comparison else "single",
         "sources": sources, "result": viewer.current_result,
@@ -74,11 +83,20 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
         "gradient": gradient, "profile_x": viewer.profile_x,
         "profile_path": viewer.profile_path,
         "difference": "solution_2 - solution_1" if include_difference else None,
-        "coordinate": "distance_along_profile" if viewer.profile_path else vertical_axis,
+        "coordinate": coordinate,
         "sampling": "current GiD viewer profile",
         "difference_interpolation": "linear on overlapping solution 2 coordinates"
         if include_difference else None,
     }
+    if wall is not None or all_walls:
+        metadata["profile_wall"] = ({"selection": "all line meshes"} if all_walls else
+                                    {"mesh": wall[0], "occurrence": wall[1]})
+        metadata["profile_x"] = viewer.profile_x_current
+        metadata["profile_path"] = None
+        metadata["sampling"] = ("soil field interpolated at wall coordinates"
+                                if getattr(viewer, "profile_sample_soil", False)
+                                else "selected wall node IDs")
+        metadata["walls"] = [{"series": key, "label": label} for key, label, _ in profiles]
     if not comparison and viewer.current_result in getattr(viewer, "calculated_fields", {}):
         metadata["formula"] = viewer.calculated_fields[viewer.current_result]
     if not comparison and isinstance(viewer.all_nodes, SectionNodes):
@@ -91,7 +109,9 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
     } for key, label, _ in profiles if key != "difference"]
     figures = [{
         "name": "profile.svg", "type": "single", "title": title,
-        "xlabel": xlabel, "ylabel": "Distance along profile" if viewer.profile_path else vertical_axis,
+        "xlabel": xlabel, "ylabel": ("Distance along wall" if coordinate == "distance_along_wall"
+                                   else "Distance along profile" if coordinate == "distance_along_profile"
+                                   else vertical_axis),
         "series": series,
     }]
     if include_difference:

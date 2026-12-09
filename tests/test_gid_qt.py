@@ -479,6 +479,391 @@ def test_apply_profile_shows_hidden_profile_in_folder_mode(app, options, tmp_pat
         app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
+@pytest.mark.parametrize("points,elements,coordinates,label", [
+    ([(0, 0, 0), (0, 0.5, 0), (0, 1, 0)],
+     [(31, [103, 102], 1), (30, [101, 102], 1)], [0, 0.5, 1], "y"),
+    ([(0, 0, 0), (1, 1, 0), (0, 2, 0)],
+     [(31, [103, 102], 1), (30, [101, 102], 1)],
+     [0, np.sqrt(2), 2 * np.sqrt(2)], "distance_along_wall"),
+    ([(0, 0, 0), (0, 0.5, 0), (0, 1, 0)],
+     [(30, [103, 101, 102], 1)], [0, 0.5, 1], "y"),
+])
+def test_wall_profile_uses_exact_node_ids_and_exports(
+        app, options, tmp_path, points, elements, coordinates, label):
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+    options["all_nodes"].update(dict(zip((101, 102, 103), points)))
+    options["line_meshes"].append(("Wall", {101, 102, 103}, elements))
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        for step, factor in ((1, 1), (2, 2)):
+            file.write(f'Result "BENDING_MOMENT" "Load" {step} Vector OnNodes\nValues\n')
+            file.write("1 0 0 0\n2 0 0 0\n3 0 0 0\n")
+            file.write(f"101 0 0 {-5 * factor}\n102 0 0 0\n103 0 0 {7 * factor}\nEnd Values\n")
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "BENDING_MOMENT"
+    options["initial_component"] = "z"
+    window = GidMainWindow(**options)
+    try:
+        window.wall.setCurrentIndex(2)
+        v = window.viewer
+        assert v.profile_wall == ("Wall", 0)
+        assert v.show_profile and not window.profile_x.isEnabled()
+        assert not window.checks["show_gradient"].isEnabled()
+        np.testing.assert_allclose(v.profile_y_data, coordinates)
+        np.testing.assert_allclose(v.profile_values, [-10, 0, 14])
+        assert v.ax1.get_title() == "Wall: Wall"
+        assert any(line.get_label() == "Wall: Wall" for line in v.ax0.lines)
+        window.move_step(-1)
+        np.testing.assert_allclose(v.profile_values, [-5, 0, 7])
+        csv_path = tmp_path / "wall.csv"
+        v.export_profile_data(csv_path, strict=True)
+        assert csv_path.read_text().splitlines()[0] == f"{label}_coordinate,value,gradient"
+        config = json.loads(save_profile_bundle(v, tmp_path).read_text())
+        assert config["metadata"]["coordinate"] == label
+        assert config["metadata"]["sampling"] == "selected wall node IDs"
+        assert config["metadata"]["profile_wall"]["mesh"] == "Wall"
+        assert config["metadata"]["profile_path"] is None
+        window.wall.setCurrentIndex(0)
+        assert v.profile_wall is None and window.profile_x.isEnabled()
+        assert window.checks["show_gradient"].isEnabled()
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("inclined", [False, True])
+def test_two_walls_in_one_mesh_overlay_and_export_all_curves(app, options, tmp_path, inclined):
+    import csv
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+
+    options["all_nodes"].update({
+        101: (0, 0, 0), 102: (0, 0.5, 0), 103: (0, 1, 0),
+        201: (1, 0, 0), 202: (2 if inclined else 1, 2, 0),
+    })
+    # Put the right wall first to verify numbering is spatial, not element order.
+    options["line_meshes"].append(("Both walls", {101, 102, 103, 201, 202},
+                                   [(40, [202, 201], 1), (31, [103, 102], 1),
+                                    (30, [101, 102], 1)]))
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        for step in (1, 2):
+            file.write(f'Result "AXIAL_FORCE" "Load" {step} Scalar OnNodes\nValues\n')
+            for node, value in ((1, 0), (2, 0), (3, 0), (101, -5),
+                                (102, 0), (103, 7), (201, 8), (202, -9)):
+                file.write(f"{node} {value * step}\n")
+            file.write("End Values\n")
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "AXIAL_FORCE"
+    window = GidMainWindow(**options)
+    try:
+        window.wall.setCurrentIndex(2)
+        v = window.viewer
+        assert len(v.wall_profiles) == 2
+        first, second = v.wall_profiles
+        assert first[0] == "Both walls - Wall 1"
+        assert second[0] == "Both walls - Wall 2"
+        np.testing.assert_allclose(first[1], [0, 0.5, 1])
+        np.testing.assert_allclose(second[1], [0, np.sqrt(5) if inclined else 2])
+        np.testing.assert_allclose(first[2], [-10, 0, 14])
+        np.testing.assert_allclose(second[2], [16, -18])
+        curves = [line for line in v.ax1.lines if "Wall" in line.get_label()]
+        highlights = [line for line in v.ax0.lines if "Wall" in line.get_label()]
+        assert len(curves) == len(highlights) == 2
+        assert curves[0].get_color() != curves[1].get_color()
+        assert [line.get_color() for line in curves] == [line.get_color() for line in highlights]
+        assert [text.get_text() for text in v.ax1.get_legend().get_texts()] == [first[0], second[0]]
+        window.move_step(-1)
+        np.testing.assert_allclose(v.wall_profiles[0][2], [-5, 0, 7])
+        np.testing.assert_allclose(v.wall_profiles[1][2], [8, -9])
+        csv_path = tmp_path / "both_walls.csv"
+        v.export_profile_data(csv_path, strict=True)
+        with csv_path.open(newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert len(rows) == 5
+        assert [row["wall"] for row in rows] == [first[0]] * 3 + [second[0]] * 2
+        np.testing.assert_allclose([float(row["value"]) for row in rows], [-5, 0, 7, 8, -9])
+        coordinate = "distance_along_wall" if inclined else "y"
+        assert f"{coordinate}_coordinate" in rows[0]
+        config_path = save_profile_bundle(v, tmp_path)
+        config = json.loads(config_path.read_text())
+        assert config["metadata"]["coordinate"] == coordinate
+        assert [series["label"] for series in config["figures"][0]["series"]] == [first[0], second[0]]
+        with (config_path.parent / "profile.csv").open(newline="") as file:
+            bundle_rows = list(csv.DictReader(file))
+        assert [row["series"] for row in bundle_rows] == ["wall_1"] * 3 + ["wall_2"] * 2
+        np.testing.assert_allclose([float(row["value"]) for row in bundle_rows], [-5, 0, 7, 8, -9])
+        window.wall.setCurrentIndex(0)
+        assert v.wall_profiles == []
+        config = json.loads(save_profile_bundle(v, tmp_path).read_text())
+        assert len(config["figures"][0]["series"]) == 1
+        assert "profile_wall" not in config["metadata"]
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("gauss", [False, True])
+def test_all_line_meshes_option_overlays_separate_walls(app, options, tmp_path, gauss):
+    import csv
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+
+    options["all_nodes"].update({101: (1, 0, 0), 103: (1, 1, 0)})
+    options["line_meshes"] = [
+        ("Left wall", {1, 3}, [(20, [1, 3], 1)]),
+        ("Right wall", {101, 103}, [(30, [101, 103], 1)]),
+    ]
+    options["profile_path"] = ((0, 0), (0, 1))
+    location = 'OnGaussPoints "GP"' if gauss else "OnNodes"
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        for step in (1, 2):
+            file.write(f'Result "SHEAR_FORCE" "Load" {step} Scalar {location}\nValues\n')
+            data = ((10, 1000), (20, -5), (30, 7)) if gauss else (
+                (1, -5), (2, 0), (3, 0), (101, 7), (103, -9))
+            for node, value in data:
+                file.write(f"{node} {value * step}\n")
+            file.write("End Values\n")
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "SHEAR_FORCE"
+    window = GidMainWindow(**options)
+    try:
+        all_index = window.wall.findText("All line meshes (all walls)")
+        assert all_index >= 0
+        window.wall.setCurrentIndex(all_index)
+        v = window.viewer
+        assert v.profile_all_walls and v.profile_wall is None
+        assert window.wall.currentText() == "All line meshes (all walls)"
+        assert len(v.wall_profiles) == 2
+        assert v.ax1.get_title() == "All walls"
+        assert not window.profile_x.isEnabled() and not window.profile_path.isEnabled()
+        assert not window.checks["show_gradient"].isEnabled()
+        np.testing.assert_allclose(v.wall_profiles[0][2], [-10, -10] if gauss else [-10, 0])
+        np.testing.assert_allclose(v.wall_profiles[1][2], [14, 14] if gauss else [14, -18])
+        labels = [label for label, _, _ in v.wall_profiles]
+        assert labels == ["Wall: Left wall [line mesh 1]", "Wall: Right wall [line mesh 2]"]
+        window.move_step(-1)
+        assert len(v.wall_profiles) == 2 and v.profile_all_walls
+        np.testing.assert_allclose(v.wall_profiles[0][2], [-5, -5] if gauss else [-5, 0])
+        np.testing.assert_allclose(v.wall_profiles[1][2], [7, 7] if gauss else [7, -9])
+        csv_path = tmp_path / "separate_walls.csv"
+        v.export_profile_data(csv_path, strict=True)
+        with csv_path.open(newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert [row["wall"] for row in rows] == [labels[0]] * 2 + [labels[1]] * 2
+        config_path = save_profile_bundle(v, tmp_path)
+        config = json.loads(config_path.read_text())
+        assert config["metadata"]["profile_wall"] == {"selection": "all line meshes"}
+        assert config["metadata"]["coordinate"] == "y"
+        assert config["metadata"]["profile_path"] is None
+        assert [series["label"] for series in config["figures"][0]["series"]] == labels
+        window.wall.setCurrentIndex(2)
+        assert not v.profile_all_walls and v.profile_wall == ("Right wall", 0)
+        assert len(v.wall_profiles) == 1
+        window.wall.setCurrentIndex(0)
+        assert not v.profile_all_walls and v.profile_wall is None
+        assert v.wall_profiles == [] and window.profile_path.isEnabled()
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("point_count", [1, 2, 3])
+def test_three_node_gauss_walls_overlay_midside_values_and_export(app, options, tmp_path, point_count):
+    import csv
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+
+    options["all_nodes"].update({
+        101: (0, 0, 0), 102: (0, 1, 0), 103: (0, 0.5, 0),
+        201: (1, 0, 0), 202: (1, 1, 0), 203: (1, 0.5, 0),
+    })
+    options["line_meshes"] = [
+        ("Left wall", {101, 102, 103}, [(20, [101, 102, 103], 1)]),
+        ("Right wall", {201, 202, 203}, [(30, [201, 202, 203], 1)]),
+    ]
+    xi = np.polynomial.legendre.leggauss(point_count)[0]
+    samples = xi ** 2 + 2 * xi - 1 if point_count == 3 else 2 * xi - 1
+    expected = [-2, -1, 2] if point_count == 3 else [-3, -1, 1] if point_count == 2 else [-1, -1, -1]
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        file.write(f'GaussPoints "wall_gp" ElemType Linear\nNumber Of Gauss Points: {point_count}\n'
+                   'Natural Coordinates: Internal\nEnd GaussPoints\n')
+        for step in (1, 2):
+            file.write(f'Result "BENDING_MOMENT" "Load" {step} Vector OnGaussPoints "wall_gp"\nValues\n')
+            for element, factor in ((20, 1), (30, -2)):
+                for index, sample in enumerate(samples):
+                    prefix = f"{element} " if index == 0 else ""
+                    file.write(f"{prefix}0 0 {sample * step * factor:.17g}\n")
+            file.write("End Values\n")
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "BENDING_MOMENT"
+    options["initial_component"] = "z"
+    window = GidMainWindow(**options)
+    try:
+        window.wall.setCurrentIndex(window.wall.findText("All line meshes (all walls)"))
+        v = window.viewer
+        assert len(v.wall_profiles) == 2
+        for index, (_, coordinates, values) in enumerate(v.wall_profiles):
+            np.testing.assert_allclose(coordinates, [0, 0.5, 1])
+            np.testing.assert_allclose(values, np.array(expected) * (2 if index == 0 else -4), atol=1e-14)
+        window.move_step(-1)
+        np.testing.assert_allclose(v.wall_profiles[0][2], expected, atol=1e-14)
+        np.testing.assert_allclose(v.wall_profiles[1][2], -2 * np.array(expected), atol=1e-14)
+        csv_path = tmp_path / "quadratic_walls.csv"
+        v.export_profile_data(csv_path, strict=True)
+        with csv_path.open(newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert len(rows) == 6
+        np.testing.assert_allclose([float(row["value"]) for row in rows],
+                                   list(expected) + list(-2 * np.array(expected)), atol=1e-14)
+        bundle = save_profile_bundle(v, tmp_path)
+        with (bundle.parent / "profile.csv").open(newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert len(rows) == 6
+        assert [row["series"] for row in rows] == ["wall_1"] * 3 + ["wall_2"] * 3
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("wall_values_present", [False, True])
+def test_soil_field_along_both_walls_is_explicit_and_excludes_wall_gauss_values(
+        app, options, tmp_path, wall_values_present):
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+
+    options["all_nodes"].update({
+        4: (0, 0.5, 0), 101: (0.25, 0, 0), 102: (0.25, 0.5, 0), 103: (0.25, 0.25, 0)})
+    options["line_meshes"] = [
+        ("Left", {1, 3, 4}, [(20, [1, 3, 4], 1)]),
+        ("Right", {101, 102, 103}, [(30, [101, 102, 103], 1)]),
+    ]
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        file.write('GaussPoints "soil_gp" ElemType Triangle\nNumber Of Gauss Points: 3\n'
+                   'Natural Coordinates: Internal\nEnd GaussPoints\n'
+                   'GaussPoints "wall_gp" ElemType Linear\nNumber Of Gauss Points: 1\n'
+                   'Natural Coordinates: Internal\nEnd GaussPoints\n')
+        for step in (1, 2):
+            file.write(f'Result "ENGINEERING_STRAIN_TENSOR" "Load" {step} Matrix OnGaussPoints "soil_gp"\n'
+                       f'Values\n10 {10.5 * step} 0 0 0 0 0\n{11 * step} 0 0 0 0 0\n'
+                       f'{11.5 * step} 0 0 0 0 0\nEnd Values\n')
+            file.write(f'Result "ENGINEERING_STRAIN_TENSOR" "Load" {step} Matrix OnGaussPoints "wall_gp"\nValues\n')
+            if wall_values_present:
+                file.write('20 1000 0 0 0 0 0\n30 2000 0 0 0 0 0\n')
+            file.write('End Values\n')
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "ENGINEERING_STRAIN_TENSOR"
+    options["initial_tensor_component"] = "xx"
+    window = GidMainWindow(**options)
+    try:
+        window.wall.setCurrentIndex(window.wall.findText("All line meshes (all walls)"))
+        v = window.viewer
+        assert not v.profile_sample_soil
+        assert len(v.wall_profiles) == (2 if wall_values_present else 0)
+        window.profile_values_source.setCurrentText("Soil field along walls")
+        assert v.profile_sample_soil and len(v.wall_profiles) == 2
+        np.testing.assert_allclose(v.wall_profiles[0][2], [20, 22, 24])
+        np.testing.assert_allclose(v.wall_profiles[1][2], [20.5, 21.5, 22.5])
+        assert all(label.startswith("Soil along") for label, _, _ in v.wall_profiles)
+        assert window.profile_export.isEnabled() and window.plotter_button.isEnabled()
+        window.move_step(-1)
+        np.testing.assert_allclose(v.wall_profiles[0][2], [10, 11, 12])
+        np.testing.assert_allclose(v.wall_profiles[1][2], [10.25, 10.75, 11.25])
+        config = json.loads(save_profile_bundle(v, tmp_path).read_text())
+        assert config["metadata"]["sampling"] == "soil field interpolated at wall coordinates"
+        assert all(series["label"].startswith("Soil along") for series in config["figures"][0]["series"])
+        window.profile_values_source.setCurrentText("Wall element values")
+        assert not v.profile_sample_soil
+        assert len(v.wall_profiles) == (2 if wall_values_present else 0)
+        if wall_values_present:
+            np.testing.assert_allclose(v.wall_profiles[0][2], [1000, 1000, 1000])
+        else:
+            assert "choose Soil field along walls" in v.ax1.texts[0].get_text()
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_wall_profiles_skip_missing_fields_and_restore_available_results(window):
+    v = window.viewer
+    window.wall.setCurrentIndex(1)
+    assert len(v.wall_profiles) == 1
+    window.result.setCurrentText("STRESS")
+    assert v.current_result == "STRESS"
+    assert v.wall_profiles == []
+    assert v.profile_values is None
+    assert not window.profile_export.isEnabled() and not window.plotter_button.isEnabled()
+    assert "Skipped walls without results:" in window.statusBar().currentMessage()
+    assert any("No wall results" in text.get_text() for text in v.ax1.texts)
+    assert v.ax0.collections
+    window.result.setCurrentText("PRESSURE")
+    assert len(v.wall_profiles) == 1
+    assert window.profile_export.isEnabled() and window.plotter_button.isEnabled()
+    assert "Skipped walls" not in window.statusBar().currentMessage()
+
+
+def test_all_walls_skips_unavailable_wall_but_keeps_valid_zero_values(window):
+    v = window.viewer
+    v.all_nodes.update({101: (1, 0, 0), 103: (1, 1, 0)})
+    v.line_meshes.append(("Missing wall", {101, 103}, [(30, [101, 103], 1)]))
+    with v.res_path.open("a", encoding="utf-8") as file:
+        file.write('Result "ZERO_FORCE" "Load" 2 Scalar OnGaussPoints "GP"\n'
+                   'Values\n20 0\nEnd Values\n')
+    v.headers = scan_result_headers(v.res_path)
+    v.result_names = sorted({header.name for header in v.headers})
+    v.current_result = "ZERO_FORCE"
+    v.current_location = "OnGaussPoints"
+    window.sync_controls()
+    window.wall.setCurrentIndex(window.wall.findText("All line meshes (all walls)"))
+    assert len(v.wall_profiles) == 1
+    np.testing.assert_allclose(v.wall_profiles[0][2], [0, 0])
+    assert v.profile_values is not None
+    assert len(v.profile_skipped_walls) == 1
+    assert "Missing wall" in window.statusBar().currentMessage()
+    assert len(v.ax1.get_legend().get_texts()) == 1
+
+
+def test_wall_profile_keeps_missing_samples_as_gaps(window):
+    v = window.viewer
+    v.all_nodes.update({101: (0, 0, 0), 102: (0, 0.5, 0), 103: (0, 1, 0)})
+    v.line_meshes.append(("Wall", {101, 102, 103},
+                         [(30, [101, 102], 1), (31, [102, 103], 1)]))
+    v.profile_wall = ("Wall", 0)
+    v.show_profile = True
+    v._ensure_plot_figure()
+    v._render_profile_panel(None, "Scalar", {101: np.array([-5]), 103: np.array([7])},
+                            None, None, False)
+    np.testing.assert_allclose(v.profile_values, [-5, np.nan, 7], equal_nan=True)
+    assert np.all(np.isnan(v.profile_gradients))
+
+
+def test_wall_gauss_profile_excludes_soil_projection(window):
+    v = window.viewer
+    with v.res_path.open("a", encoding="utf-8") as file:
+        file.write('Result "SHEAR_FORCE" "Load" 2 Scalar OnGaussPoints "GP"\n'
+                   'Values\n10 100\n20 -4\nEnd Values\n')
+    v.headers = scan_result_headers(v.res_path)
+    v.result_names = sorted({header.name for header in v.headers})
+    v.current_result = "SHEAR_FORCE"
+    v.current_location = "OnGaussPoints"
+    window.sync_controls()
+    window.wall.setCurrentIndex(1)
+    np.testing.assert_allclose(v.profile_values, [-4, -4])
+    np.testing.assert_allclose(v.profile_y_data, [0, 1])
+
+
+def test_unavailable_wall_reports_error_and_restores_stage(window, tmp_path, monkeypatch):
+    errors = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: errors.append(args[2]))
+    window.wall.setCurrentIndex(1)
+    v = window.viewer
+    result = tmp_path / "second.post.res"
+    mesh = tmp_path / "second.post.msh"
+    write_second_mesh(mesh)
+    write_second_results(result)
+    v.solution_paths = ((tmp_path / "model.post.msh", v.res_path), (mesh, result))
+    window.sync_controls()
+    window.solution.setCurrentIndex(1)
+    assert errors and "wall is unavailable" in errors[-1]
+    assert v.solution_index == 0
+    assert v.profile_wall == ("Profile", 0)
+    assert window.wall.currentIndex() == 1
+
+
 def test_open_profile_in_plotter_saves_bundle_without_changing_gid(window, tmp_path, monkeypatch):
     window.checks["show_profile"].click()
     assert window.plotter_button.isEnabled()

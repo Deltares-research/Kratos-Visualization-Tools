@@ -140,6 +140,12 @@ _EXTRAPOLATION_MATRICES = {
         )
     ]),
 }
+_LINE_EXTRAPOLATION_MATRICES = {
+    (3, 3): np.array([
+        [xi * (xi - 1.0) / 2.0, xi * (xi + 1.0) / 2.0, 1.0 - xi * xi]
+        for xi in (-math.sqrt(3.0 / 5.0), 0.0, math.sqrt(3.0 / 5.0))
+    ]),
+}
 
 
 def project_element_to_nodes(
@@ -153,14 +159,14 @@ def project_element_to_nodes(
     averages equal the element-by-element computation. Mixed value shapes use that path.
     """
     contributions = [
-        (nodes, gp_values[element_id]) for element_id, nodes in surface_elements if element_id in gp_values
+        (nodes, gp_values[element_id], False) for element_id, nodes in surface_elements if element_id in gp_values
     ]
     contributions += [
-        (nodes[:2], gp_values[element_id])
+        (nodes if len(nodes) == 3 else nodes[:2], gp_values[element_id], True)
         for element_id, nodes, _ in (line_elements or ())
         if element_id in gp_values and len(nodes) >= 2
     ]
-    arrays = [np.asarray(values, dtype=float) for _, values in contributions]
+    arrays = [np.asarray(values, dtype=float) for _, values, _ in contributions]
     row_shapes = {array.shape[-1:] if array.ndim in (1, 2) else None for array in arrays}
     if len(row_shapes) > 1 or None in row_shapes:
         return _project_element_to_nodes_by_element(gp_values, surface_elements, line_elements)
@@ -169,16 +175,21 @@ def project_element_to_nodes(
     width = row_shapes.pop()[0]
 
     groups = defaultdict(list)
-    for order, ((nodes, _), array) in enumerate(zip(contributions, arrays)):
-        groups[(len(nodes), array.shape)].append(order)
-    max_nodes = max(1, max(len(nodes) for nodes, _ in contributions))
+    for order, ((nodes, _, is_line), array) in enumerate(zip(contributions, arrays)):
+        groups[(len(nodes), array.shape, is_line)].append(order)
+    max_nodes = max(1, max(len(nodes) for nodes, _, _ in contributions))
     keys, node_ids, nodal_values = [], [], []
-    for (node_count, shape), orders in groups.items():
+    for (node_count, shape, is_line), orders in groups.items():
         if node_count == 0:
             continue
         values = np.stack([arrays[order] for order in orders])
         if len(shape) == 1:
             nodal = np.repeat(values[:, np.newaxis, :], node_count, axis=1)
+        elif is_line and node_count == 3 and shape[0] == 2:
+            endpoints = np.linalg.solve(_EXTRAPOLATION_MATRICES[(2, 2)], values)
+            nodal = np.concatenate((endpoints, np.nanmean(values, axis=1)[:, np.newaxis, :]), axis=1)
+        elif is_line and (node_count, shape[0]) in _LINE_EXTRAPOLATION_MATRICES:
+            nodal = np.linalg.solve(_LINE_EXTRAPOLATION_MATRICES[(node_count, shape[0])], values)
         elif (node_count, shape[0]) in _EXTRAPOLATION_MATRICES:
             nodal = np.linalg.solve(_EXTRAPOLATION_MATRICES[(node_count, shape[0])], values)
         else:
@@ -215,48 +226,20 @@ def _project_element_to_nodes_by_element(
 ) -> Dict[int, np.ndarray]:
     node_accum = defaultdict(lambda: [np.array([]), 0])  # [sum_array, count]
 
-    def extrapolate(values: np.ndarray, number_of_nodes: int) -> np.ndarray:
+    def extrapolate(values: np.ndarray, number_of_nodes: int, is_line: bool = False) -> np.ndarray:
         values = np.asarray(values, dtype=float)
         if values.ndim == 1:
             return np.repeat(values[np.newaxis, :], number_of_nodes, axis=0)
 
         number_of_points = values.shape[0]
-        shape_matrix = None
-        if number_of_nodes == 2 and number_of_points == 2:
-            offset = 1.0 / math.sqrt(3.0)
-            shape_matrix = np.array([
-                [(1.0 + offset) / 2.0, (1.0 - offset) / 2.0],
-                [(1.0 - offset) / 2.0, (1.0 + offset) / 2.0],
-            ])
-        elif number_of_nodes == 3 and number_of_points == 3:
-            shape_matrix = np.array([
-                [2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0],
-                [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
-                [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0],
-            ])
-        elif number_of_nodes == 4 and number_of_points == 4:
-            offset = 1.0 / math.sqrt(3.0)
-            gauss_coordinates = [
-                (-offset, -offset),
-                (offset, -offset),
-                (offset, offset),
-                (-offset, offset),
-            ]
-            shape_matrix = np.array([
-                [
-                    (1.0 - x) * (1.0 - y) / 4.0,
-                    (1.0 + x) * (1.0 - y) / 4.0,
-                    (1.0 + x) * (1.0 + y) / 4.0,
-                    (1.0 - x) * (1.0 + y) / 4.0,
-                ]
-                for x, y in gauss_coordinates
-            ])
-
+        if is_line and number_of_nodes == 3 and number_of_points == 2:
+            endpoints = np.linalg.solve(_EXTRAPOLATION_MATRICES[(2, 2)], values)
+            return np.concatenate((endpoints, np.nanmean(values, axis=0)[np.newaxis, :]), axis=0)
+        key = (number_of_nodes, number_of_points)
+        shape_matrix = (_LINE_EXTRAPOLATION_MATRICES.get(key)
+                        if is_line and number_of_nodes == 3 else _EXTRAPOLATION_MATRICES.get(key))
         if shape_matrix is not None:
-            try:
-                return np.linalg.solve(shape_matrix, values)
-            except np.linalg.LinAlgError:
-                pass
+            return np.linalg.solve(shape_matrix, values)
 
         mean_value = np.nanmean(values, axis=0)
         return np.repeat(mean_value[np.newaxis, :], number_of_nodes, axis=0)
@@ -276,8 +259,9 @@ def _project_element_to_nodes_by_element(
         for elem_id, nodes, _ in line_elements:
             if elem_id not in gp_values or len(nodes) < 2:
                 continue
-            nodal_values = extrapolate(gp_values[elem_id], min(len(nodes), 2))
-            for nid, val in zip(nodes[:2], nodal_values):
+            line_nodes = nodes if len(nodes) == 3 else nodes[:2]
+            nodal_values = extrapolate(gp_values[elem_id], len(line_nodes), is_line=True)
+            for nid, val in zip(line_nodes, nodal_values):
                 prev_sum, count = node_accum[nid]
                 if count == 0:
                     node_accum[nid] = [val.copy(), 1]
@@ -406,6 +390,70 @@ def build_scalar_field_from_values(
     return scalar
 
 
+def ordered_line_components(
+    elements: Sequence[Tuple[int, List[int], int]],
+    nodes: Dict[int, Tuple[float, float, float]],
+) -> List[List[int]]:
+    """Split a line mesh by node ID and order each connected wall."""
+    if not elements:
+        raise ValueError("The selected wall mesh contains no line elements.")
+    incident: Dict[int, Set[int]] = defaultdict(set)
+    for index, (_, node_ids, _) in enumerate(elements):
+        for node in node_ids:
+            incident[node].add(index)
+    remaining = set(range(len(elements)))
+    components = []
+    while remaining:
+        pending = [min(remaining)]
+        component = set()
+        while pending:
+            index = pending.pop()
+            if index not in remaining:
+                continue
+            remaining.remove(index)
+            component.add(index)
+            for node in elements[index][1]:
+                pending.extend(incident[node] & remaining)
+        components.append(ordered_line_nodes([elements[index] for index in sorted(component)], nodes))
+    components.sort(key=lambda ids: (min(nodes[node][0] for node in ids),
+                                    min(nodes[node][1] for node in ids), min(ids)))
+    return components
+
+
+def ordered_line_nodes(
+    elements: Sequence[Tuple[int, List[int], int]],
+    nodes: Dict[int, Tuple[float, float, float]],
+) -> List[int]:
+    """Order a single open line mesh by node connectivity, including midside nodes."""
+    adjacency: Dict[int, Set[int]] = defaultdict(set)
+    for _, node_ids, _ in elements:
+        if len(node_ids) not in (2, 3):
+            raise ValueError("Wall profiles support two- and three-node line elements.")
+        path = node_ids if len(node_ids) == 2 else [node_ids[0], node_ids[2], node_ids[1]]
+        for first, second in zip(path, path[1:]):
+            if first not in nodes or second not in nodes:
+                raise ValueError("The selected wall contains nodes missing from the mesh.")
+            if first == second:
+                raise ValueError("The selected wall contains a degenerate line element.")
+            adjacency[first].add(second)
+            adjacency[second].add(first)
+    ends = [node for node, neighbours in adjacency.items() if len(neighbours) == 1]
+    if len(ends) != 2 or any(len(neighbours) > 2 for neighbours in adjacency.values()):
+        raise ValueError("Select a wall line mesh forming one open, unbranched chain.")
+    start = min(ends, key=lambda node: (nodes[node][1], nodes[node][0], nodes[node][2], node))
+    ordered = [start]
+    previous = None
+    while True:
+        following = adjacency[ordered[-1]] - {previous}
+        if not following:
+            break
+        previous = ordered[-1]
+        ordered.append(next(iter(following)))
+    if len(ordered) != len(adjacency):
+        raise ValueError("The selected wall contains disconnected lines.")
+    return ordered
+
+
 def finite_difference_gradient(coords: Sequence[float], values: Sequence[float]) -> np.ndarray:
     coords_arr = np.asarray(coords, dtype=float)
     values_arr = np.asarray(values, dtype=float)
@@ -523,6 +571,61 @@ def build_node_arrays(all_nodes: Dict[int, Tuple[float, float, float]]):
     return sorted_ids, id_to_pos, pts
 
 
+def finite_result_triangulation(
+    tri: Optional[mtri.Triangulation],
+    nodal_scalar: np.ndarray,
+) -> Optional[mtri.Triangulation]:
+    """Mask triangles with missing results without changing the source mesh."""
+    if tri is None:
+        return None
+    mask = ~np.all(np.isfinite(nodal_scalar)[tri.triangles], axis=1)
+    if tri.mask is not None:
+        mask |= tri.mask
+    if np.all(mask):
+        return None
+    return mtri.Triangulation(tri.x, tri.y, tri.triangles, mask=mask)
+
+
+def sample_scalar_at_points(
+    tri: Optional[mtri.Triangulation],
+    nodal_scalar: np.ndarray,
+    points_xy: np.ndarray,
+) -> np.ndarray:
+    """Interpolate the field at coordinates, leaving missing/outside regions empty."""
+    result = np.full(len(points_xy), np.nan)
+    tri = finite_result_triangulation(tri, nodal_scalar)
+    if tri is None:
+        return result
+    indices = tri.get_masked_triangles()
+    vertices = np.column_stack((tri.x, tri.y))[indices]
+    first = vertices[:, 1] - vertices[:, 0]
+    second = vertices[:, 2] - vertices[:, 0]
+    areas = first[:, 0] * second[:, 1] - first[:, 1] * second[:, 0]
+    valid = np.isfinite(areas) & (areas != 0)
+    vertices, first, second, areas, indices = (
+        array[valid] for array in (vertices, first, second, areas, indices))
+    if len(indices) == 0:
+        return result
+    centers = vertices.mean(axis=1)
+    radius = float(np.max(np.linalg.norm(vertices - centers[:, None, :], axis=2)))
+    tree = cKDTree(centers)
+    for position, point in enumerate(points_xy):
+        candidates = np.array(sorted(tree.query_ball_point(point, radius)), dtype=int)
+        if candidates.size == 0:
+            continue
+        offset = point - vertices[candidates, 0]
+        a, b = first[candidates], second[candidates]
+        u = (offset[:, 0] * b[:, 1] - offset[:, 1] * b[:, 0]) / areas[candidates]
+        v = (a[:, 0] * offset[:, 1] - a[:, 1] * offset[:, 0]) / areas[candidates]
+        weights = np.column_stack((1 - u - v, u, v))
+        inside = np.flatnonzero(np.all(weights >= -1e-10, axis=1))
+        if inside.size:
+            # Discontinuous interfaces may have several containing triangles; keep mesh order.
+            selected = inside[0]
+            result[position] = weights[selected] @ nodal_scalar[indices[candidates[selected]]]
+    return result
+
+
 def sample_vertical_profile_from_triangulation(
     tri: mtri.Triangulation,
     nodal_scalar: np.ndarray,
@@ -538,19 +641,7 @@ def sample_vertical_profile_from_triangulation(
     ys = np.linspace(float(y_min), float(y_max), int(n_samples))
     xs = np.full_like(ys, float(profile_x), dtype=float)
 
-    tri_finder = tri.get_trifinder()
-    tri_ids = tri_finder(xs, ys)
-
-    scalar_masked = np.ma.masked_invalid(nodal_scalar)
-    interpolator = mtri.LinearTriInterpolator(tri, scalar_masked)
-    sampled = interpolator(xs, ys)
-
-    if np.ma.isMaskedArray(sampled):
-        values = np.asarray(sampled.filled(np.nan), dtype=float)
-    else:
-        values = np.asarray(sampled, dtype=float)
-
-    values[tri_ids < 0] = np.nan
+    values = sample_scalar_at_points(tri, nodal_scalar, np.column_stack((xs, ys)))
     return ys, values
 
 
@@ -581,16 +672,7 @@ def sample_profile_path_from_triangulation(
         segment_vectors[segment_indices] * fractions[:, None]
     )
 
-    tri_finder = tri.get_trifinder()
-    tri_ids = tri_finder(sampled_points[:, 0], sampled_points[:, 1])
-    scalar_masked = np.ma.masked_invalid(nodal_scalar)
-    interpolator = mtri.LinearTriInterpolator(tri, scalar_masked)
-    sampled = interpolator(sampled_points[:, 0], sampled_points[:, 1])
-    if np.ma.isMaskedArray(sampled):
-        values = np.asarray(sampled.filled(np.nan), dtype=float)
-    else:
-        values = np.asarray(sampled, dtype=float)
-    values[tri_ids < 0] = np.nan
+    values = sample_scalar_at_points(tri, nodal_scalar, sampled_points)
     return distances, values, sampled_points
 
 

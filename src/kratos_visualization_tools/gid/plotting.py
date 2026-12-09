@@ -7,7 +7,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 import matplotlib.tri as mtri
-from .calculations import build_node_arrays, build_scalar_field_from_values, field_scalar_value, sample_profile_path_from_triangulation, triangulation_from_connectivity, vector_component
+from .calculations import build_node_arrays, build_scalar_field_from_values, field_scalar_value, finite_result_triangulation, sample_profile_path_from_triangulation, triangulation_from_connectivity, vector_component
 from .comparison import ComparisonViewer
 from .drawing import draw_scalar_isolines, draw_triangulation_boundary
 from .models import ActiveSubmodelPart, ResultHeader, SolutionData
@@ -90,13 +90,11 @@ def render_plot_static(
         ax1 = None
 
     valid = np.isfinite(scalar)
-    if tri is not None and np.any(valid) and active_filter is None:
-        scalar_for_plot = scalar.copy()
-        fill_value = np.nanmean(scalar[valid])
-        scalar_for_plot[~valid] = fill_value
+    result_tri = finite_result_triangulation(tri, scalar)
+    if result_tri is not None and np.any(valid) and active_filter is None:
         tpc = ax0.tripcolor(
-            tri,
-            scalar_for_plot,
+            result_tri,
+            scalar,
             shading="gouraud",
             cmap="viridis",
             vmin=vmin,

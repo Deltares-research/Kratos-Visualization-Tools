@@ -2,6 +2,53 @@ import numpy as np
 import pytest
 
 import visualize_gid_results as viz
+from kratos_visualization_tools.gid.calculations import finite_result_triangulation, ordered_line_components, ordered_line_nodes, sample_scalar_at_points
+
+
+def test_soil_sampling_handles_duplicate_interface_geometry_without_averaging_sides():
+    tri = viz.mtri.Triangulation(
+        [0, 1, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1], [[0, 1, 2], [3, 4, 5]])
+    scalar = np.array([0, 1, 2, 100, 101, 102])
+    sampled = sample_scalar_at_points(tri, scalar, np.array([[0.25, 0.25], [0, 0], [2, 2]]))
+    np.testing.assert_allclose(sampled, [0.75, 0, np.nan], equal_nan=True)
+
+
+def test_missing_result_triangles_are_masked_without_mutating_mesh():
+    tri = viz.mtri.Triangulation([0, 1, 0, 1], [0, 0, 1, 1], [[0, 1, 2], [1, 3, 2]])
+    scalar = np.array([np.nan, 0, 2, 3])
+    filtered = finite_result_triangulation(tri, scalar)
+    np.testing.assert_array_equal(filtered.mask, [True, False])
+    assert tri.mask is None
+    assert finite_result_triangulation(tri, np.full(4, np.nan)) is None
+    tri.set_mask([False, True])
+    assert finite_result_triangulation(tri, scalar) is None
+
+
+def test_geometric_profile_leaves_missing_result_region_empty():
+    tri = viz.mtri.Triangulation([0, 1, 0, 1], [0, 0, 1, 1], [[0, 1, 2], [1, 3, 2]])
+    _, values, points = viz.sample_profile_path_from_triangulation(
+        tri, np.array([np.nan, 1, 2, 3]), [(0.2, 0.2), (0.8, 0.8)], n_samples=7)
+    assert np.all(np.isnan(values[:3]))
+    np.testing.assert_allclose(values[-3:], points[-3:, 0] + 2 * points[-3:, 1])
+
+
+def test_wall_components_use_node_ids_and_include_midside_nodes():
+    nodes = {1: (0, 0, 0), 2: (0, 1, 0), 3: (0, 0.5, 0),
+             4: (0, 0, 0), 5: (0, 1, 0)}
+    elements = [(20, [5, 4], 0), (10, [2, 1, 3], 0)]
+    assert ordered_line_components(elements, nodes) == [[1, 3, 2], [4, 5]]
+    assert ordered_line_components(list(reversed(elements)), nodes) == [[1, 3, 2], [4, 5]]
+
+
+@pytest.mark.parametrize("elements,message", [
+    ([(1, [1, 2], 0), (2, [2, 3], 0), (3, [2, 4], 0)], "unbranched"),
+    ([(1, [1, 2], 0), (2, [3, 4], 0)], "unbranched"),
+    ([(1, [1, 2], 0), (2, [2, 3], 0), (3, [3, 1], 0)], "unbranched"),
+])
+def test_wall_node_order_rejects_ambiguous_meshes(elements, message):
+    nodes = {node: (0, node, 0) for node in range(1, 5)}
+    with pytest.raises(ValueError, match=message):
+        ordered_line_nodes(elements, nodes)
 
 
 def test_cycle_sequence_wraps_and_falls_back():
@@ -130,6 +177,40 @@ def test_project_gauss_values_to_surface_and_line_nodes():
     np.testing.assert_allclose(projected[1], [4.0, 6.0])
     np.testing.assert_allclose(projected[2], [4.0, 6.0])
     np.testing.assert_allclose(projected[3], [4.0, 6.0])
+
+
+@pytest.mark.parametrize("point_count", [1, 2, 3])
+def test_three_node_line_gauss_projection_includes_midside(point_count):
+    xi = np.polynomial.legendre.leggauss(point_count)[0]
+    if point_count == 3:
+        samples = xi ** 2 + 2 * xi - 1
+        expected = [-2, 2, -1]
+    elif point_count == 2:
+        samples = 2 * xi + 1
+        expected = [-1, 3, 1]
+    else:
+        samples = np.array([4.0])
+        expected = [4, 4, 4]
+    projected = viz.project_element_to_nodes(
+        {20: np.column_stack((samples, 2 * samples))}, [], [(20, [1, 2, 3], 1)])
+    assert set(projected) == {1, 2, 3}
+    np.testing.assert_allclose([projected[node][0] for node in (1, 2, 3)], expected, atol=1e-14)
+    np.testing.assert_allclose([projected[node][1] for node in (1, 2, 3)],
+                               2 * np.array(expected), atol=1e-14)
+
+
+@pytest.mark.parametrize("mixed_width", [False, True])
+def test_three_node_line_projection_is_not_triangular_and_averages_shared_nodes(mixed_width):
+    xi = np.polynomial.legendre.leggauss(3)[0]
+    projected = viz.project_element_to_nodes(
+        {10: np.array([[1, 2], [2, 4], [3, 6]]) if mixed_width else np.array([[1], [2], [3]]),
+         20: (xi ** 2 + 2 * xi - 1)[:, None],
+         21: (xi + 5)[:, None]},
+        [(10, [10, 11, 12])], [(20, [1, 2, 3], 1), (21, [2, 4, 5], 1)])
+    np.testing.assert_allclose([projected[node][0] for node in (1, 2, 3, 4, 5)],
+                               [-2, 3, -1, 6, 5], atol=1e-14)
+    np.testing.assert_allclose([projected[node][0] for node in (10, 11, 12)],
+                               [0, 2, 4], atol=1e-14)
 
 
 def test_gauss_point_blocks_are_grouped_and_extrapolated_to_linear_element_nodes(tmp_path):

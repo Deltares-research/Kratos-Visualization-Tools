@@ -64,6 +64,30 @@ def test_interactive_viewer_update_plot_refreshes_mesh(tmp_path):
         close_viewer_figures(viewer)
 
 
+def test_field_plot_masks_missing_results_instead_of_filling_them(tmp_path, monkeypatch):
+    viewer = make_single_viewer(
+        tmp_path, all_nodes={1: (0, 0, 0), 2: (1, 0, 0), 3: (0, 1, 0), 4: (1, 1, 0)},
+        triangles=[(1, 2, 3), (2, 4, 3)])
+    captured = []
+    original = viewer.ax0.tripcolor
+
+    def tripcolor(tri, values, **options):
+        captured.append((tri, values.copy()))
+        return original(tri, values, **options)
+
+    monkeypatch.setattr(viewer.ax0, "tripcolor", tripcolor)
+    try:
+        scalar = np.array([np.nan, 0, 2, 3])
+        viewer._render_field_plot(scalar, np.zeros(4), np.zeros(4), viewer.xy,
+                                  "Scalar", np.ones(4, dtype=bool), False)
+        assert len(captured) == 1
+        np.testing.assert_array_equal(captured[0][0].mask, [True, False])
+        assert np.isnan(captured[0][1][0])
+        assert viewer.tri.mask is None
+    finally:
+        close_viewer_figures(viewer)
+
+
 def test_quad8_mesh_and_deformation_draw_element_boundary(tmp_path):
     nodes = {
         1: (0, 0, 0), 2: (2, 0, 0), 3: (2, 2, 0), 4: (0, 2, 0),

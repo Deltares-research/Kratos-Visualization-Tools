@@ -21,6 +21,8 @@ see msh_to_mdpa.md for detailes.
 from __future__ import annotations
 
 import argparse
+import math
+import statistics
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -350,6 +352,35 @@ def _prune_unused_nodes(
     return pruned_nodes, removed_nodes
 
 
+def _print_element_sizes(
+    nodes: dict[int, tuple[float, float, float]],
+    elements: list[ElemRecord],
+) -> None:
+    sizes: dict[str, list[float]] = {"Triangles": [], "Quadrilaterals": []}
+    unsupported = 0
+    for rec in elements:
+        if rec.entity_dim == 1:
+            continue
+        if rec.entity_dim == 2 and rec.elem_type in (2, 9):
+            a, b, c = (nodes[nid] for nid in rec.conn[:3])
+            area = abs(_signed_area(a, b, c))
+            sizes["Triangles"].append(math.sqrt(4.0 * area / math.sqrt(3.0)))
+        elif rec.entity_dim == 2 and rec.elem_type in (3, 10, 16):
+            a, b, c, d = (nodes[nid] for nid in rec.conn[:4])
+            area = abs(_signed_area(a, b, c) + _signed_area(a, c, d))
+            sizes["Quadrilaterals"].append(math.sqrt(area))
+        else:
+            unsupported += 1
+
+    for shape, values in sizes.items():
+        if values:
+            print(f"{shape} area-equivalent size: minimum {min(values):.6g}, median {statistics.median(values):.6g}")
+    if unsupported:
+        print(f"Size statistics unavailable for {unsupported:,} unsupported domain elements")
+    elif not any(sizes.values()):
+        print("Size statistics unavailable: no 2D domain elements")
+
+
 def convert(
     msh_path: Path,
     mdpa_path: Path,
@@ -478,6 +509,13 @@ def convert(
         node_only_boundary_nodes_by_phys,
         line_element_physical_tags,
     )
+
+    domain_elements = sum(rec.entity_dim in (2, 3) for rec in elements)
+    line_elements = sum(rec.entity_dim == 1 for rec in elements)
+    print(f"Nodes: {len(nodes):,}")
+    print(f"Elements: {len(elements):,} (domain: {domain_elements:,}, structural lines: {line_elements:,})")
+    print(f"Conditions: {len(conditions):,}")
+    _print_element_sizes(nodes, elements)
 
 
 def main() -> None:

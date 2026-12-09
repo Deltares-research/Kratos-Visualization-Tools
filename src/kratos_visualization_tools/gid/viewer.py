@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import animation
 from matplotlib.widgets import TextBox
-from .calculations import build_node_arrays, compute_nodal_gradient, field_scalar_value, finite_difference_gradient, reduce_result_value, sample_profile_path_from_triangulation, sample_vertical_profile_from_triangulation, tensor_component, triangulation_from_connectivity, vector_component
+from .calculations import build_node_arrays, compute_nodal_gradient, field_scalar_value, finite_difference_gradient, finite_result_triangulation, reduce_result_value, sample_profile_path_from_triangulation, sample_vertical_profile_from_triangulation, tensor_component, triangulation_from_connectivity, vector_component
 from .exports import build_output_path, build_result_export_path
 from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
@@ -618,15 +618,13 @@ class InteractiveViewer:
             if vmin == vmax:
                 vmax = vmin + 1e-12
 
-        if self.tri is not None and np.any(valid) and self.active_filter is None and (
+        result_tri = finite_result_triangulation(self.tri, scalar)
+        if result_tri is not None and np.any(valid) and self.active_filter is None and (
             self.current_location in ("OnNodes", RESULT_LOCATION_ON_GAUSS_POINTS) or self.show_gradient
         ):
-            scalar_for_plot = scalar.copy()
-            fill_value = np.nanmean(scalar[valid])
-            scalar_for_plot[~valid] = fill_value
             tpc = self.ax0.tripcolor(
-                self.tri,
-                scalar_for_plot,
+                result_tri,
+                scalar,
                 shading="gouraud",
                 cmap=self.current_colormap,
                 vmin=vmin,
@@ -1358,13 +1356,21 @@ class InteractiveViewer:
 
             with open(out_path, 'w', newline='') as f:
                 writer = csv.writer(f)
-                profile_axis = "xyz"[self._plot_axes()[1]]
-                writer.writerow([f'{profile_axis}_coordinate', 'value', 'gradient'])
-                gradients = self.profile_gradients
-                if gradients is None or len(gradients) != len(self.profile_values):
-                    gradients = finite_difference_gradient(self.profile_y_data, self.profile_values)
-                for y, val, grad in zip(self.profile_y_data, self.profile_values, gradients):
-                    writer.writerow([y, val, grad])
+                profile_axis = getattr(self, "profile_coordinate_label", None) or "xyz"[self._plot_axes()[1]]
+                wall_profiles = getattr(self, "wall_profiles", ())
+                if len(wall_profiles) > 1:
+                    writer.writerow(['wall', f'{profile_axis}_coordinate', 'value', 'gradient'])
+                    for label, coordinates, values in wall_profiles:
+                        gradients = finite_difference_gradient(coordinates, values)
+                        for coordinate, value, gradient in zip(coordinates, values, gradients):
+                            writer.writerow([label, coordinate, value, gradient])
+                else:
+                    writer.writerow([f'{profile_axis}_coordinate', 'value', 'gradient'])
+                    gradients = self.profile_gradients
+                    if gradients is None or len(gradients) != len(self.profile_values):
+                        gradients = finite_difference_gradient(self.profile_y_data, self.profile_values)
+                    for y, val, grad in zip(self.profile_y_data, self.profile_values, gradients):
+                        writer.writerow([y, val, grad])
 
             print(f"Profile exported to: {out_path.resolve()}")
             return out_path

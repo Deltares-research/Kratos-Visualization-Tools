@@ -9,14 +9,17 @@ from __future__ import annotations
 import math
 import sys
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 from PySide6 import QtCore, QtWidgets
+import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 
 from .config import parse_profile_path
 from .models import TENSOR_COMPONENTS, VECTOR_COMPONENTS
-from .parsing import detect_profile_nodes, scan_result_headers
+from .parsing import detect_profile_nodes, load_values, scan_result_headers
+from .calculations import build_scalar_field_from_values, ordered_line_components, project_element_to_nodes, sample_scalar_at_points
 from .viewer import InteractiveViewer
 from .profile_bundle import save_profile_bundle
 from .expressions import FieldExpression, FUNCTIONS, TENSOR_ATTRIBUTES
@@ -67,7 +70,110 @@ class QtInteractiveViewer(InteractiveViewer):
     def __init__(self, window, **options):
         self.window = window
         self._profile_layout = None
+        self.profile_wall: Optional[Tuple[str, int]] = None
+        self.profile_all_walls = False
+        self.profile_sample_soil = False
+        self.profile_coordinate_label = None
+        self.wall_profiles: List[Tuple[str, np.ndarray, np.ndarray]] = []
+        self.profile_skipped_walls: List[str] = []
         super().__init__(**options)
+
+    def _wall_mesh(self):
+        occurrences = {}
+        for name, node_ids, elements in self.line_meshes:
+            occurrence = occurrences.get(name, 0)
+            occurrences[name] = occurrence + 1
+            if self.profile_wall == (name, occurrence):
+                return name, node_ids, elements
+        raise ValueError("The selected wall is unavailable in this solution. Choose another wall or a geometric profile.")
+
+    def _render_profile_panel(self, scalar, result_type, values, plot_xy, active_point_mask, is_vector):
+        self.profile_coordinate_label = None
+        self.wall_profiles = []
+        self.profile_skipped_walls = []
+        if self.profile_wall is None and not self.profile_all_walls:
+            return super()._render_profile_panel(
+                scalar, result_type, values, plot_xy, active_point_mask, is_vector)
+        if not self.show_profile or self.ax1 is None:
+            return
+        if self.show_gradient:
+            raise ValueError("Wall profiles show result values, not soil-field gradients.")
+        meshes = self.line_meshes if self.profile_all_walls else [self._wall_mesh()]
+        if not meshes:
+            raise ValueError("No wall line meshes are available in this solution.")
+        raw_values = None
+        if self.current_location == "OnGaussPoints":
+            result_type, raw_values = load_values(
+                self.res_path, self.current_result, self.get_current_step(), self.current_location)
+        soil_scalar = scalar
+        if self.profile_sample_soil:
+            if self.tri is None:
+                raise ValueError("Soil profiles along walls require a surface mesh.")
+            if raw_values is not None:
+                soil_values = project_element_to_nodes(raw_values, self.surface_elements, None)
+                soil_scalar = build_scalar_field_from_values(
+                    soil_values, self.node_ids, self.id_to_pos, result_type,
+                    self.current_component, self.current_tensor_component)
+                soil_scalar[~active_point_mask] = np.nan
+        entries = []
+        for mesh_index, (name, _, elements) in enumerate(meshes):
+            components = ordered_line_components(elements, self.all_nodes)
+            mesh_values = values
+            if raw_values is not None and not self.profile_sample_soil:
+                mesh_values = project_element_to_nodes(raw_values, [], elements)
+            for index, ordered in enumerate(components):
+                label = f"Wall: {name}" if len(components) == 1 else f"{name} - Wall {index + 1}"
+                if self.profile_all_walls:
+                    label += f" [line mesh {mesh_index + 1}]"
+                if self.profile_sample_soil:
+                    label = "Soil along " + label
+                points = np.array([self.all_nodes[node] for node in ordered], dtype=float)
+                if self.profile_sample_soil:
+                    wall_values = sample_scalar_at_points(self.tri, soil_scalar, points[:, self._plot_axes()])
+                else:
+                    wall_values = np.array([
+                        self._reduce_field_value(result_type, mesh_values[node])
+                        if node in mesh_values and (self.active_filter is None or node in self.active_filter.node_ids)
+                        else np.nan for node in ordered
+                    ])
+                if not np.any(np.isfinite(wall_values)):
+                    self.profile_skipped_walls.append(label)
+                    continue
+                entries.append((label, points, wall_values))
+        if not entries:
+            message = ("No soil results along these walls for this field and step"
+                       if self.profile_sample_soil else
+                       "No wall results for this field and step\n"
+                       "For soil stress/strain, choose Soil field along walls.")
+            self.ax1.text(0.5, 0.5, message,
+                          ha="center", va="center", transform=self.ax1.transAxes)
+            self.ax1.set_axis_off()
+            return
+        vertical = all(np.all(np.ptp(points[:, [0, 2]], axis=0) <= 1e-10)
+                       for _, points, _ in entries)
+        self.profile_coordinate_label = "y" if vertical else "distance_along_wall"
+        horizontal, vertical_axis = self._plot_axes()
+        for index, (label, points, wall_values) in enumerate(entries):
+            lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+            if not np.all(np.isfinite(points)) or np.any(lengths <= 0):
+                raise ValueError(f"{label} has invalid coordinates or zero-length segments.")
+            coordinates = points[:, 1] if vertical else np.r_[0.0, np.cumsum(lengths)]
+            self.wall_profiles.append((label, coordinates, wall_values))
+            if index == 0:
+                self._set_profile_data(
+                    coordinates, wall_values, float(points[0, 0]) if vertical and len(entries) == 1 else None)
+            color = "red" if len(entries) == 1 else f"C{index % 10}"
+            self.ax0.plot(points[:, horizontal], points[:, vertical_axis],
+                          "-o", color=color, linewidth=1.5, markersize=3, label=label)
+            self.ax1.plot(wall_values, coordinates, "-o", color=color, markersize=3, label=label)
+        self.ax0.legend(loc="best")
+        self.ax1.legend(loc="best")
+        self.ax1.axvline(0, color="black", linewidth=0.7, alpha=0.5)
+        self.ax1.set_xlabel(self._current_value_label(result_type))
+        self.ax1.set_ylabel("y" if vertical else "Distance along wall")
+        title = "All walls" if self.profile_all_walls else f"Wall: {meshes[0][0]}"
+        self.ax1.set_title("Soil field along " + title if self.profile_sample_soil else title)
+        self.ax1.grid(True, alpha=0.3)
 
     def _ensure_plot_figure(self):
         if self.fig is None:
@@ -94,6 +200,7 @@ class QtInteractiveViewer(InteractiveViewer):
             if self.ax1 is not None:
                 self.ax1.clear()
         self.profile_y_data = self.profile_values = self.profile_gradients = None
+        self.wall_profiles = []
         self.current_field_node_ids = self.current_field_xyz = None
         self.current_field_source_values = self.current_field_display_values = None
         self.current_field_grad_x = self.current_field_grad_y = self.current_field_grad_magnitude = None
@@ -227,6 +334,12 @@ class GidMainWindow(QtWidgets.QMainWindow):
             lambda value: self.run_action(lambda: self.change("contour_levels", value)))
         self.colormap = self.combo("Colormap", self.viewer.colormaps,
                                    lambda value: self.change("current_colormap", value))
+        self.wall = self.combo("Profile wall", [], self.select_profile_wall)
+        self.wall.setToolTip("Choose wall geometry for exact wall values or soil-field sampling.")
+        self.profile_values_source = self.combo(
+            "Profile values", ["Wall element values", "Soil field along walls"], self.select_profile_values_source)
+        self.profile_values_source.setToolTip(
+            "Soil sampling interpolates the surface field at wall coordinates; it is not wall-element stress or strain.")
         self.profile_x = QtWidgets.QLineEdit()
         self.profile_path = QtWidgets.QLineEdit()
         self.profile_path.setPlaceholderText("x,y;x,y;… (blank = vertical)")
@@ -369,6 +482,10 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def sync_controls(self):
         v = self.viewer
+        if v.profile_skipped_walls:
+            self.statusBar().showMessage("Skipped walls without results: " + ", ".join(v.profile_skipped_walls))
+        elif self.statusBar().currentMessage().startswith("Skipped walls without results:"):
+            self.statusBar().clearMessage()
         current_step = v.get_current_step()
         if self.summary.isVisible():
             self.summary.setPlainText(self.model_summary_text())
@@ -408,7 +525,11 @@ class GidMainWindow(QtWidgets.QMainWindow):
         deformation = result_type == "vector" and v._is_displacement_result()
         self.checks["show_deformation"].setEnabled(deformation)
         self.scale.setEnabled(deformation)
-        self.checks["show_gradient"].setEnabled(v.tri is not None)
+        geometric_profile = v.profile_wall is None and not v.profile_all_walls
+        self.set_combo(self.profile_values_source, ["Wall element values", "Soil field along walls"],
+                       "Soil field along walls" if v.profile_sample_soil else "Wall element values")
+        self.profile_values_source.setEnabled(not geometric_profile)
+        self.checks["show_gradient"].setEnabled(v.tri is not None and geometric_profile)
         self.checks["show_isoline_labels"].setEnabled(v.show_isolines)
         for attribute, widget in self.checks.items():
             widget.blockSignals(True)
@@ -419,6 +540,25 @@ class GidMainWindow(QtWidgets.QMainWindow):
             widget.setValue(value)
             widget.blockSignals(False)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
+        self.wall.blockSignals(True)
+        self.wall.clear()
+        self.wall.addItem("None (geometric profile)", None)
+        occurrences = {}
+        for index, (name, _, _) in enumerate(v.line_meshes):
+            occurrence = occurrences.get(name, 0)
+            occurrences[name] = occurrence + 1
+            key = (name, occurrence)
+            self.wall.addItem(f"{name} [line mesh {index + 1}]", key)
+            if key == v.profile_wall:
+                self.wall.setCurrentIndex(index + 1)
+        if len(v.line_meshes) > 1 or v.profile_all_walls:
+            self.wall.addItem("All line meshes (all walls)", "all")
+            if v.profile_all_walls:
+                self.wall.setCurrentIndex(self.wall.count() - 1)
+        self.wall.setEnabled(bool(v.line_meshes))
+        self.wall.blockSignals(False)
+        self.profile_x.setEnabled(geometric_profile)
+        self.profile_path.setEnabled(geometric_profile)
         has_section = isinstance(v.all_nodes, SectionNodes)
         self.section_axis.setVisible(has_section)
         self.form.labelForField(self.section_axis).setVisible(has_section)
@@ -502,7 +642,24 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.frame_index = (self.frame_index + 1) % len(self.viewer.animation_frames)
         self.viewer._advance_animation_frame(self.frame_index)
 
+    def select_profile_wall(self, value):
+        selection = self.wall.currentData()
+        self.viewer.profile_all_walls = selection == "all"
+        self.viewer.profile_wall = None if self.viewer.profile_all_walls else selection
+        if self.viewer.profile_wall is not None or self.viewer.profile_all_walls:
+            self.viewer.show_gradient = False
+            self.viewer.show_profile = True
+        self.redraw()
+
+    def select_profile_values_source(self, value):
+        self.viewer.profile_sample_soil = value == "Soil field along walls"
+        self.redraw()
+
     def apply_profile(self):
+        if self.viewer.profile_wall is not None or self.viewer.profile_all_walls:
+            self.viewer.show_profile = True
+            self.redraw()
+            return
         x = float(self.profile_x.text())
         path = parse_profile_path(self.profile_path.text())
         if not math.isfinite(x) or (path and any(not math.isfinite(c) for p in path for c in p)):

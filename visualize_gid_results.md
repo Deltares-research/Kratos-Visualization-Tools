@@ -123,6 +123,61 @@ Opening a profile in the plotter leaves the complete solution list available.
 **Apply profile** applies the profile x/path and shows the profile panel
 automatically. The Profile/Profiles checkbox can hide it again.
 
+For wall forces such as `AXIAL_FORCE`, `BENDING_MOMENT` and `SHEAR_FORCE`,
+select the result and choose a **Profile wall** from the GiD `Linear` mesh
+blocks. If a line mesh contains two disconnected walls, selecting that mesh
+shows both curves together, with distinct colours and a legend. Each connected
+wall is highlighted on the model in the same colour as its profile; walls are
+numbered from left to right. Selecting a wall mesh opens the profile panel.
+If your walls appear as separate entries (for example, `[line mesh 1]` and
+`[line mesh 2]`), choose **All line meshes (all walls)** in **Profile wall** to
+overlay them. This option includes every line mesh, with the mesh names and
+indices shown in the legend; separate meshes are never merged into one curve.
+**Profile values** defaults to **Wall element values**, read by exact wall
+node/element IDs. To display a soil stress or strain field along both walls,
+select **Soil field along walls** instead. This explicitly interpolates the
+surface field at the connected wall-node coordinates, including midside
+nodes; Gauss-point inputs are projected using soil elements only. Curves and
+plotter metadata identify them as soil samples, not wall-element results.
+Missing soil regions and points outside the soil mesh leave gaps. At a
+discontinuous soil interface the containing interpolation triangle determines
+the sampled side; the viewer does not infer a wall stress or average both sides.
+For example, stage 12's `ENGINEERING_STRAIN_TENSOR` contains soil results but
+its line-element result block is empty: use soil sampling for that field.
+Values are read by exact wall node ID, not interpolated
+through soil triangles, so coincident soil nodes do not replace wall values.
+If all walls are vertical, profiles are plotted against y elevation; otherwise
+all curves use distance along each connected wall, starting at its lower endpoint. Select a
+signed vector component rather than magnitude when sign is important.
+Zeros are retained; missing or inactive samples leave gaps.
+Walls without any finite values for the selected field/step are skipped and
+listed in the status bar. If no selected walls have results, the soil plot
+remains visible, the profile panel reports that no wall results are available,
+and profile export is disabled. Selecting another field or step restores any
+wall curves for which results become available.
+Surface colour plots and geometric profiles omit triangles with missing
+nodal results rather than substituting mean values. Valid zero values are
+still displayed; zero is not treated as missing data.
+Two- and three-node lines are supported for both nodal and Gauss-point results.
+Gauss-point projection uses only the selected wall elements, including midside
+nodes. Three-node walls with three standard Gauss points use quadratic
+extrapolation; with two standard Gauss points they use linear extrapolation
+and a midpoint value (two samples cannot determine a quadratic field).
+One-point/element-averaged output is constant across the element. Other
+point counts retain the existing element-mean approximation. Shared wall
+nodes average contributions from incident wall elements.
+Each connected wall must be open and unbranched; branched or closed walls
+report an error rather than inventing a traversal. Connectivity uses node IDs,
+so coincident nodes belonging to separate walls remain separate.
+Wall profiles support step navigation, **Profile CSV…** and **Open in plotter**,
+including every displayed curve and wall-coordinate metadata in plotter bundles.
+CSV exports with multiple walls include a `wall` column identifying each curve.
+Gradient display is
+disabled in wall mode. Choose **None (geometric profile)** to restore the normal
+Profile x/path controls. Wall selection and the Profile values source are session-only (not saved by
+**Save settings…**) and follows mesh name/occurrence across folder stages;
+an unavailable wall reports an error and retains the previous solution.
+
 Existing initial-view options, such as `--result`, `--component`, `--profile`,
 `--profile-path`, and `--settings`, can be used with `--gui`.
 The GUI is opt-in for single solutions, folder browsing, and two-solution

@@ -79,6 +79,16 @@ python msh_to_mdpa.py [input_msh] [output_mdpa] [--soil-element-family ...] [--c
 - `--check-condition-orientation` and `--fix-condition-orientation` are condition-orientation checking runs unconditionally and may print a summary even when the user did not request it. 
   - `--fail-on-orientation-issues` and `--max-orientation-report` are extra options for the orientation management.
 
+After a successful conversion, the script prints the number of nodes, elements and conditions
+written to the MDPA. The element total includes both domain elements and configured structural
+line elements, which are also reported separately. Nodes removed during conversion are not counted.
+It also prints the minimum and median area-equivalent sizes of 2D domain triangles and
+quadrilaterals separately, excluding structural lines and conditions. Triangle size is the side
+length of an equilateral triangle of the same area, `sqrt(4 * area / sqrt(3))`; quadrilateral size
+is the side length of a square of the same area, `sqrt(area)`. Areas use corner coordinates projected
+onto the XY plane, so curved midsides are not included. Values use the mesh coordinate units.
+Unsupported domain element types, including 3D volumes, are reported separately and excluded.
+
 ## JSON configuration file
 
 The JSON file controls how the script names Kratos elements, conditions, and node-only boundary submodel parts.

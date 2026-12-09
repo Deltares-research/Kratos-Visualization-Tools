@@ -17,6 +17,7 @@ tests for the msh_to_mdpa conversion function.
 """
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from Gmsh.msh_to_mdpa import (
     _parse_nodes,
     _parse_mesh_format,
     _pick_name_override,
+    _print_element_sizes,
     _promote_line_conditions_to_elements,
     _reduce_line_elements_to_declared_node_count,
     _reverse_configured_condition_orientations,
@@ -250,6 +252,61 @@ def test_quad9_is_reduced_to_quad8_and_center_node_is_pruned(tmp_path):
     assert "Begin Elements SmallStrainUPwDiffOrderElement2D8N" in output
     assert "  3 0 1 2 3 4 5 6 7 8" in output
     assert "  9 " not in output
+
+
+@pytest.mark.parametrize(("keep_quad9", "expected_nodes"), [(False, 8), (True, 9)])
+def test_conversion_summary_counts_written_nodes_and_elements(tmp_path, capsys, keep_quad9, expected_nodes):
+    mesh = write_quad9_mesh(tmp_path)
+    convert(mesh, tmp_path / "output.mdpa", keep_quad9=keep_quad9)
+
+    summary = capsys.readouterr().out
+    assert f"Nodes: {expected_nodes}" in summary
+    assert "Elements: 1 (domain: 1, structural lines: 0)" in summary
+    assert "Conditions: 2" in summary
+    assert "Quadrilaterals area-equivalent size: minimum 1, median 1" in summary
+
+
+def test_conversion_summary_includes_promoted_line_elements(tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "elements": {"by_physical_name": {"sheetpile": "LinearTimoshenkoCurvedBeamElement2D2N"}},
+        "conditions": {"by_physical_name": {"wall_load": "LineCondition2D2N"}},
+    }), encoding="utf-8")
+    convert(write_overlap_mesh(tmp_path), tmp_path / "output.mdpa", config_path=config_path)
+
+    summary = capsys.readouterr().out
+    assert "Nodes: 4" in summary
+    assert "Elements: 2 (domain: 1, structural lines: 1)" in summary
+    assert "Conditions: 2" in summary
+
+
+def test_triangle_size_summary_uses_corners_and_excludes_lines(capsys):
+    nodes = {
+        1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (0.0, 1.0, 0.0),
+        4: (2.0, 0.0, 0.0), 5: (0.0, 2.0, 0.0),
+        6: (0.5, 0.0, 0.0), 7: (0.5, 0.5, 0.0), 8: (0.0, 0.5, 0.0),
+    }
+    elements = [
+        ElemRecord(1, 0, (1, 2, 3, 6, 7, 8), (), elem_type=9, entity_dim=2),
+        ElemRecord(2, 0, (1, 5, 4), (), elem_type=2, entity_dim=2),
+        ElemRecord(3, 0, (1, 6), (), elem_type=1, entity_dim=1),
+    ]
+    _print_element_sizes(nodes, elements)
+
+    size = math.sqrt(2.0 / math.sqrt(3.0))
+    summary = capsys.readouterr().out
+    assert f"Triangles area-equivalent size: minimum {size:.6g}, median {1.5 * size:.6g}" in summary
+    assert "Quadrilaterals" not in summary
+
+
+def test_size_summary_reports_unsupported_domains(capsys):
+    _print_element_sizes({}, [ElemRecord(1, 0, (), (), elem_type=4, entity_dim=3)])
+    assert "Size statistics unavailable for 1 unsupported domain elements" in capsys.readouterr().out
+
+
+def test_size_summary_reports_no_domain(capsys):
+    _print_element_sizes({}, [])
+    assert "Size statistics unavailable: no 2D domain elements" in capsys.readouterr().out
 
 
 def test_standalone_cli_default_matches_package_conversion(tmp_path):

@@ -82,6 +82,35 @@ def test_build_legend_spec_ignores_invalid_phreatic_points(points):
     assert spec.phreatic_line_points is None
 
 
+def test_build_legend_spec_preserves_multiple_phreatic_lines():
+    spec = legend._build_legend_spec(models.GeoModel(), {
+        "phreatic_lines": [
+            {"label": "Initial", "points": [[0, 1], [1, 2]], "color": "#ABCDEF"},
+            {"label": "WBN", "points": [[0, 3], [1, 4], [2, 1]]},
+        ],
+    })
+
+    assert spec.phreatic_lines == [
+        legend.PhreaticLine("Initial", [(0, 1), (1, 2)], "#abcdef"),
+        legend.PhreaticLine("WBN", [(0, 3), (1, 4), (2, 1)], "#0066cc"),
+    ]
+
+
+@pytest.mark.parametrize("config", [
+    {"phreatic_lines": {}},
+    {"phreatic_lines": [None]},
+    {"phreatic_lines": [{"points": [[0, 0]]}]},
+    {"phreatic_lines": [{"points": [[0, 0], [1, float("nan")]]}]},
+    {"phreatic_lines": [{"points": [[0, 0], [1, True]]}]},
+    {"phreatic_lines": [{"points": [[0, 0], ["invalid", 1]]}]},
+    {"phreatic_lines": [{"points": [[0, 0], [1, 2]], "color": "blue"}]},
+    {"phreatic_lines": [], "phreatic_line": {"points": [[0, 0], [1, 1]]}},
+])
+def test_build_legend_spec_rejects_invalid_multiple_phreatic_lines(config):
+    with pytest.raises(ValueError):
+        legend._build_legend_spec(models.GeoModel(), config)
+
+
 @pytest.mark.parametrize(
     ("anchor", "expected"),
     [

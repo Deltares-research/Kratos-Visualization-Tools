@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import GeoModel
@@ -16,6 +17,13 @@ class LegendEntry:
     label: str
     style_key: str
     color: Optional[str] = None
+
+
+@dataclass
+class PhreaticLine:
+    label: str
+    points: List[Tuple[float, float]]
+    color: str = "#0066cc"
 
 
 @dataclass
@@ -32,6 +40,7 @@ class LegendSpec:
     show_rulers: bool = True
     title_font_size: float = 14.0
     label_font_size: float = 11.0
+    phreatic_lines: List[PhreaticLine] = field(default_factory=list)
 
     def color(self, style_key: str) -> str:
         """Return the configured entry color for a style, else a hashed one."""
@@ -162,6 +171,41 @@ def _surface_regions(
     return list(regions.items())
 
 
+def _parse_phreatic_lines(raw: Any) -> List[PhreaticLine]:
+    if not isinstance(raw, list):
+        raise ValueError('Legend "phreatic_lines" must be an array')
+    lines = []
+    for index, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Phreatic line {index} must be an object")
+        label = entry.get("label", f"Phreatic line {index}")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"Phreatic line {index} must have a non-empty label")
+        raw_points = entry.get("points")
+        if not isinstance(raw_points, list) or len(raw_points) < 2:
+            raise ValueError(f"Phreatic line {index} requires at least two [x, y] points")
+        points = []
+        for point in raw_points:
+            if (
+                not isinstance(point, (list, tuple)) or len(point) != 2
+                or any(isinstance(value, bool) for value in point)
+            ):
+                raise ValueError(f"Phreatic line {index} requires finite [x, y] points")
+            try:
+                x, y = float(point[0]), float(point[1])
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(
+                    f"Phreatic line {index} requires finite [x, y] points"
+                ) from error
+            if not math.isfinite(x) or not math.isfinite(y):
+                raise ValueError(f"Phreatic line {index} requires finite [x, y] points")
+            points.append((x, y))
+        lines.append(PhreaticLine(
+            label.strip(), points, _configured_legend_color(entry) or "#0066cc"
+        ))
+    return lines
+
+
 def _build_legend_spec(model: GeoModel, legend_cfg: Optional[Dict[str, Any]]) -> LegendSpec:
     curve_names = sorted(model.physical_curves.keys())
     surface_names = sorted(model.physical_surfaces.keys())
@@ -192,6 +236,14 @@ def _build_legend_spec(model: GeoModel, legend_cfg: Optional[Dict[str, Any]]) ->
             except (ValueError, TypeError):
                 phreatic_line_points = None
     
+    phreatic_lines = []
+    if "phreatic_lines" in legend_cfg:
+        if "phreatic_line" in legend_cfg:
+            raise ValueError('Use either "phreatic_line" or "phreatic_lines", not both')
+        phreatic_lines = _parse_phreatic_lines(legend_cfg["phreatic_lines"])
+    elif phreatic_line_points:
+        phreatic_lines = [PhreaticLine(phreatic_line_label or "", phreatic_line_points)]
+
     # Parse legend top-left anchor in SVG coordinates.
     legend_top_left: Tuple[float, float] = (20.0, 20.0)
     raw_top_left = legend_cfg.get("top_left")
@@ -220,6 +272,7 @@ def _build_legend_spec(model: GeoModel, legend_cfg: Optional[Dict[str, Any]]) ->
         max_surface_items=max_surface_items,
         phreatic_line_label=phreatic_line_label,
         phreatic_line_points=phreatic_line_points,
+        phreatic_lines=phreatic_lines,
         legend_top_left=legend_top_left,
         show_rulers=legend_cfg.get("rulers", True) is not False,
         title_font_size=title_font_size,

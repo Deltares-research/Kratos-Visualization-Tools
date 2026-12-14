@@ -156,10 +156,9 @@ def geo_to_svg(
         load_polys = _curve_points_by_name(model, [str(n) for n in load_names])
         _draw_load_arrows(g_symbols, [[tr(p) for p in poly] for poly in load_polys])
 
-    # Draw phreatic line if configured
-    if legend_spec.phreatic_line_points:
-        phreatic_points_svg = [tr(p) for p in legend_spec.phreatic_line_points]
-        _draw_phreatic_line(g_symbols, phreatic_points_svg)
+    for line in legend_spec.phreatic_lines:
+        phreatic_points_svg = [tr(p) for p in line.points]
+        _draw_phreatic_line(g_symbols, phreatic_points_svg, line.color)
 
     if legend_spec.show_rulers:
         _draw_rulers_and_triad(svg, width, height, padding, xmin, xmax, ymin, ymax, tr)
@@ -193,16 +192,18 @@ def geo_to_svg(
         }).text = entry.label
         y += row_h
 
-    # Draw phreatic line in legend if provided
-    if legend_spec.phreatic_line_label and legend_spec.phreatic_line_points:
+    for line in legend_spec.phreatic_lines:
+        if not line.label:
+            continue
         y += 8 * k  # Add extra space before phreatic line
         ET.SubElement(g_legend, f"{{{SVG_NS}}}line", {
             "x1": str(lx), "y1": str(y - 4 * k), "x2": str(lx + 18 * k), "y2": str(y - 4 * k),
-            "stroke": "#0066cc", "stroke-width": "2", "stroke-dasharray": "5,3"
+            "stroke": line.color, "stroke-width": "2", "stroke-dasharray": "5,3"
         })
         ET.SubElement(g_legend, f"{{{SVG_NS}}}text", {
             "x": str(lx + text_dx), "y": str(y), "font-size": label_fs, "font-family": "DejaVu Sans", "fill": "#111"
-        }).text = legend_spec.phreatic_line_label
+        }).text = line.label
+        y += row_h
 
     ET.SubElement(g_legend, f"{{{SVG_NS}}}text", {
         "x": str(lx2), "y": str(ly), "font-size": title_fs, "font-family": "DejaVu Sans", "fill": "#111"

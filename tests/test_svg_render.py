@@ -76,6 +76,31 @@ def test_geo_to_svg_writes_geometry_and_configured_legend(tmp_path):
     assert root.find(f".//{SVG}g[@id='supports_and_loads']/{SVG}path") is not None
 
 
+def test_geo_to_svg_draws_multiple_phreatic_lines_and_matching_legend(tmp_path):
+    output = tmp_path / "phreatic.svg"
+    render.geo_to_svg(_square_model(), output, 400, 300, 20, legend_cfg={
+        "rulers": False,
+        "phreatic_lines": [
+            {"label": "Initial", "points": [[0, 2], [5, 3], [10, 2]],
+             "color": "#0066CC"},
+            {"label": "WBN", "points": [[0, 5], [10, 6]], "color": "#AD40E3"},
+        ],
+    })
+
+    root = ET.parse(output).getroot()
+    paths = root.findall(f".//{SVG}g[@id='supports_and_loads']/{SVG}path")
+    assert [path.attrib["stroke"] for path in paths] == ["#0066cc", "#ad40e3"]
+    assert paths[0].attrib["d"].count(" L ") == 2
+    assert paths[1].attrib["d"].count(" L ") == 1
+    assert paths[0].attrib["d"] != paths[1].attrib["d"]
+    group = root.find(f".//{SVG}g[@id='legend']")
+    rows = [node for node in group.findall(f"{SVG}text") if node.text in ("Initial", "WBN")]
+    assert [node.text for node in rows] == ["Initial", "WBN"]
+    assert float(rows[1].attrib["y"]) > float(rows[0].attrib["y"])
+    samples = [node for node in group.findall(f"{SVG}line") if "stroke-dasharray" in node.attrib]
+    assert [node.attrib["stroke"] for node in samples] == ["#0066cc", "#ad40e3"]
+
+
 def test_msh_to_svg_draws_boundary_conditions_and_shared_edges(tmp_path):
     model = models.MshModel(
         nodes={

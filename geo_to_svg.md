@@ -213,7 +213,8 @@ The `--legend-config` JSON can have the settings at the root or nested under a
 | `top_left` | Legend position in SVG pixels, as `[x, y]` or `{"x": x, "y": y}` (default `[20, 20]`). |
 | `font_sizes` | Legend font sizes in SVG pixels: `title` for section headings (default `14`) and `label` for entry rows (default `11`). Either key may be omitted. Row spacing, swatches and the offset of the second column scale with `label`. Non-positive or non-numeric values are rejected. |
 | `rulers` | `false` hides the coordinate rulers and the axis triad (default `true`). |
-| `phreatic_line` | Dashed line through `points` given in model coordinates (at least 2 points), with its own legend row. |
+| `phreatic_line` | Legacy single dashed blue line through `points` given in model coordinates (at least 2 points), with its own legend row. |
+| `phreatic_lines` | Array of dashed lines, each with a `label`, at least two finite `[x, y]` `points` in model coordinates and optional `color` (`#RRGGBB`, default `#0066cc`). Each line has its own legend row. Use this instead of, not alongside, `phreatic_line`. Invalid entries raise an error. |
 | `symbols` | Curve names for each symbol type. The defaults are shown in the example above. Bottom curves get ground hatching; left and right curves get roller-support symbols; load curves get downward arrows joined by a top line. |
 | `msh` | MSH-only edge styling. If `shared_edges_black` is `false`, edges use the element colour. |
 

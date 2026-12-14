@@ -31,6 +31,8 @@ Legend config schema (root object, or nested under "legend"):
     - "top_left": [x, y] or {"x": x, "y": y} (legend top-left anchor in SVG pixels)
     - "font_sizes": {"title": 14, "label": 11} (legend font sizes; spacing scales with "label")
     - "phreatic_line": {"label": "...", "points": [[x1, y1], [x2, y2], ...]}
+    - "phreatic_lines": [{"label": "...", "color": "#0066cc", "points": [[x1, y1], [x2, y2]]}, ...]
+      (multiple lines; use instead of "phreatic_line")
     - "symbols": {
           "bottom_hatch_curves": ["Bottom"],
           "left_fixity_curves": ["ground_left_boundary"],

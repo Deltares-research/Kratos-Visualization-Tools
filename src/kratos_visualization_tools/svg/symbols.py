@@ -229,8 +229,9 @@ def _draw_load_arrows(
 def _draw_phreatic_line(
     group: ET.Element,
     points_svg: List[Tuple[float, float]],
+    color: str = "#0066cc",
 ) -> None:
-    """Draw a phreatic line as a piece-wise blue dashed line."""
+    """Draw a phreatic line as a piece-wise dashed line."""
     if len(points_svg) < 2:
         return
     
@@ -238,7 +239,7 @@ def _draw_phreatic_line(
     ET.SubElement(group, f"{{{SVG_NS}}}path", {
         "d": path_d,
         "fill": "none",
-        "stroke": "#0066cc",
+        "stroke": color,
         "stroke-width": "2.0",
         "stroke-dasharray": "5,3",
         "stroke-linecap": "round",

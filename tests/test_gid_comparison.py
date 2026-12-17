@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -250,6 +251,38 @@ def test_comparison_popup_table_reports_both_nodes_and_missing_variables(tmp_pat
     assert "20" in rows_by_name["PRESSURE"][2]
     assert rows_by_name["STRESS"][2] == "-"
     assert rows_by_name["TEMPERATURE"][1] == "-"
+
+
+@pytest.mark.parametrize("method", ["nearest", "idw"])
+def test_comparison_inspection_respects_each_mesh_domain(tmp_path, method):
+    first, second = load_comparison_solutions(tmp_path)
+    first.msh_path = tmp_path / "first_folder" / "same.post.msh"
+    second.msh_path = tmp_path / "second_folder" / "same.post.msh"
+    viewer = viz.ComparisonViewer(
+        first, second, initial_result="PRESSURE", initial_step="latest",
+        initial_location=None, component="magnitude", tensor_component_mode="trace",
+        profile_x=0.0, style="background+isolines", vmin=None, vmax=None,
+        inspection_method=method,
+    )
+    try:
+        columns, rows = viewer._build_comparison_table(0.75, 0.75)
+        assert str(Path("first_folder") / "same.post.msh") in columns[1]
+        assert str(Path("second_folder") / "same.post.msh") in columns[2]
+        assert "Outside computational domain" in columns[1]
+        assert "node" not in columns[1]
+        assert all(row[1] == "Outside computational domain" for row in rows)
+        assert "(step 1, OnNodes)" in next(row[2] for row in rows if row[0] == "PRESSURE")
+
+        boundary_columns, boundary_rows = viewer._build_comparison_table(0.5, 0.5)
+        assert "Outside computational domain" not in boundary_columns[1]
+        assert "Outside computational domain" not in boundary_rows[0][1]
+
+        viewer.fields[0]["tri"] = None
+        columns, rows = viewer._build_comparison_table(0.0, 0.0)
+        assert "Domain unavailable (no surface mesh)" in columns[1]
+        assert all(row[1] == "Domain unavailable (no surface mesh)" for row in rows)
+    finally:
+        close_viewer_figures(viewer)
 
 
 def test_comparison_click_and_coordinate_input_open_popup(tmp_path):

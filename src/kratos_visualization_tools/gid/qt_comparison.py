@@ -95,7 +95,7 @@ class GidComparisonWindow(GidMainWindow):
         layout = QtWidgets.QHBoxLayout(central)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFixedWidth(240)
+        scroll.setFixedWidth(290)
         sidebar = QtWidgets.QWidget()
         self.form = QtWidgets.QFormLayout(sidebar)
         self.form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -136,9 +136,6 @@ class GidComparisonWindow(GidMainWindow):
         self.colormap = self.combo(
             "Colormap", self.viewer.colormaps,
             lambda value: self.change("current_colormap", value))
-        self.inspection = self.combo(
-            "Inspection", ["nearest", "idw"],
-            lambda value: self.change("inspection_method", value))
         self.checks = {}
         for label, attribute in (
             ("Mesh", "show_mesh"), ("Isolines", "show_isolines"),
@@ -170,7 +167,8 @@ class GidComparisonWindow(GidMainWindow):
         self.coordinate = QtWidgets.QLineEdit()
         self.coordinate.setPlaceholderText("x,y")
         self.form.addRow("Coordinate", self.coordinate)
-        self.button("Inspect", self.inspect_typed)
+        for label, method in (("Inspect nearest", "nearest"), ("Inspect interpolated", "idw")):
+            self.button(label, lambda method=method: self.inspect_typed(method))
         self.button("Save image", lambda: self.save_file("image"))
         self.button("Save settings", lambda: self.save_file("settings"))
         self.plotter_button = self.button("Open in plotter", self.open_profile_plotter)
@@ -216,7 +214,6 @@ class GidComparisonWindow(GidMainWindow):
         self.tensor.setEnabled("matrix" in result_types)
         self.set_combo(self.style, v.styles, v.current_style)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
-        self.set_combo(self.inspection, ["nearest", "idw"], v.inspection_method)
         for attribute, widget in self.checks.items():
             widget.blockSignals(True)
             widget.setChecked(getattr(v, attribute))
@@ -279,13 +276,15 @@ class GidComparisonWindow(GidMainWindow):
         self.viewer.show_profile = True
         self.redraw()
 
-    def inspect_typed(self):
+    def inspect_typed(self, method=None):
         coordinates = self.coordinate.text().split(",")
         if len(coordinates) != 2:
             raise ValueError("Enter a coordinate as x,y.")
         x, y = map(float, coordinates)
         if not math.isfinite(x) or not math.isfinite(y):
             raise ValueError("Inspection coordinates must be finite.")
+        if method is not None:
+            self.viewer.inspection_method = method
         self.viewer._show_comparison_popup(x, y)
 
     def inspect_click(self, event):

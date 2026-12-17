@@ -228,8 +228,14 @@ The comparison sidebar provides:
 - all five comparison styles, colormap, contour levels, isolines and labels;
 - mesh, domain-edge, and profile toggles, with editable profile x/path;
 - an editable shared color range with Apply range and Auto range buttons;
-- nearest-node or IDW coordinate inspection by click or typed `x,y`;
+- **Inspect nearest** and **Inspect interpolated** buttons for typed `x,y`;
+  clicking the plot uses the last selected inspection method;
 - image and comparison-settings saves.
+
+Interpolated inspection uses inverse-distance weighting (IDW). Both inspection
+methods report **Outside computational domain** instead of a value when the
+coordinate lies outside a solution's surface mesh. Reports identify each mesh
+by its immediate parent folder and filename.
 
 The comparison window uses the same field loading, interpolation, difference,
 profile, and inspection calculations as the existing comparison viewer.
@@ -400,7 +406,9 @@ coordinate instead of clicking; the same comparison table is opened for that coo
 By default, each solution reports the value at its nearest node. Use
 `--inspection-method idw` to use inverse-distance weighting of up to eight nearby valid
 nodes instead. Exact node coordinates still return the node's exact value. Press `w` in
-the interactive viewer to switch between `nearest` and `idw`.
+the interactive viewer to switch between `nearest` and `idw`. Both methods
+report coordinates outside each solution's surface mesh as outside the
+computational domain, rather than extrapolating a value.
 
 ## Visualization options
 

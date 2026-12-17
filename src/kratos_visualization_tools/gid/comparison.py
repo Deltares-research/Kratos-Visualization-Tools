@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import Normalize
 from matplotlib.widgets import TextBox
-from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation
+from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation, sample_scalar_at_points
 from .models import SolutionData, parse_result_step
 from .parsing import detect_profile_nodes
 from .drawing import draw_element_mesh, draw_scalar_isolines, draw_triangulation_boundary
@@ -470,27 +470,49 @@ class ComparisonViewer:
         return step, location, result_type, values
 
     def _build_comparison_table(self, click_x: float, click_y: float):
-        nearest_nodes = [self._nearest_node(solution, click_x, click_y) for solution in self.solutions]
+        domain_status = []
+        for field in self.fields:
+            tri = field["tri"]
+            if tri is None:
+                domain_status.append("Domain unavailable (no surface mesh)")
+            else:
+                sample = sample_scalar_at_points(
+                    tri, np.ones(len(tri.x)), np.array([[click_x, click_y]])
+                )
+                domain_status.append(None if np.isfinite(sample[0]) else "Outside computational domain")
+        nearest_nodes = [
+            self._nearest_node(solution, click_x, click_y) if status is None else None
+            for solution, status in zip(self.solutions, domain_status)
+        ]
         result_names = sorted(
             {header.name for solution in self.solutions for header in solution.headers}
         )
         columns = ["Variable"]
-        for solution, (node_id, point, distance) in zip(self.solutions, nearest_nodes):
+        for solution, nearest, status in zip(self.solutions, nearest_nodes, domain_status):
+            short_path = Path(solution.msh_path.parent.name) / solution.msh_path.name
+            name = f"{solution.label} ({short_path})"
+            if status is not None:
+                columns.append(f"{name}\n{status}")
+                continue
+            node_id, point, distance = nearest
             if self.inspection_method == "idw":
                 columns.append(
-                    f"{solution.label}\nIDW at ({click_x:.4g}, {click_y:.4g})\n"
+                    f"{name}\nIDW at ({click_x:.4g}, {click_y:.4g})\n"
                     f"nearest node {node_id}, distance={distance:.4g}"
                 )
                 continue
             columns.append(
-                f"{solution.label}\nnode {node_id} @ ({point[0]:.4g}, {point[1]:.4g})\n"
+                f"{name}\nnode {node_id} @ ({point[0]:.4g}, {point[1]:.4g})\n"
                 f"distance={distance:.4g}"
             )
 
         rows = []
         for result_name in result_names:
             row = [result_name]
-            for solution, (node_id, _, _) in zip(self.solutions, nearest_nodes):
+            for solution, status in zip(self.solutions, domain_status):
+                if status is not None:
+                    row.append(status)
+                    continue
                 loaded = self._load_result_for_popup(solution, result_name)
                 if loaded is None:
                     row.append("-")

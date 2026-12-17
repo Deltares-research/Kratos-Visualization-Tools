@@ -105,9 +105,12 @@ def test_comparison_control_panel_is_compact(window, app):
     window.result.addItem("A_VERY_LONG_RESULT_NAME_" * 8)
     app.processEvents()
     panel = window.findChild(QtWidgets.QScrollArea)
-    assert panel.width() == 240
+    assert panel.width() == 290
     assert panel.horizontalScrollBar().maximum() == 0
     assert window.viewer.canvas.width() > panel.width()
+    buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    for label in ("Inspect nearest", "Inspect interpolated"):
+        assert buttons[label].fontMetrics().horizontalAdvance(label) + 10 <= buttons[label].width()
 
 
 def test_apply_profile_shows_hidden_comparison_profiles(window):
@@ -148,11 +151,17 @@ def test_comparison_scale_profile_inspection_and_saves(window, tmp_path, monkeyp
     assert v.profile_path == ((0.0, 0.0), (0.0, 1.0))
     window.checks["show_profile"].click()
     assert v.ax2 is not None
-    window.inspection.setCurrentText("idw")
-    window.coordinate.setText("0,0")
-    window.inspect_typed()
+    window.coordinate.setText("0.25,0.25")
+    buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    buttons["Inspect nearest"].click()
+    assert "nearest" in window.report.toPlainText()
+    assert ": 10\n(step 2, OnNodes)" in window.report.toPlainText()
+    assert v.inspection_method == "nearest"
+    buttons["Inspect interpolated"].click()
     assert "PRESSURE" in window.report.toPlainText()
     assert "idw" in window.report.toPlainText()
+    assert ": 10.4286\n(step 2, OnNodes)" in window.report.toPlainText()
+    assert v.inspection_method == "idw"
     assert v.info_fig is None
     window.report.clear()
     event = SimpleNamespace(button=1, inaxes=v.ax0, xdata=0.0, ydata=0.0)
@@ -172,6 +181,16 @@ def test_comparison_scale_profile_inspection_and_saves(window, tmp_path, monkeyp
     assert settings["mode"] == "comparison"
     assert settings["inspection_method"] == "idw"
     assert settings["profile_path"] == [[0.0, 0.0], [0.0, 1.0]]
+
+
+def test_comparison_inspection_buttons_report_outside_domain(window):
+    window.coordinate.setText("0.75,0.75")
+    buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    for label in ("Inspect nearest", "Inspect interpolated"):
+        buttons[label].click()
+        report = window.report.toPlainText()
+        assert "Outside computational domain" in report
+        assert "step 1, OnNodes" in report
 
 
 def test_comparison_errors_are_visible_and_restore_selection(window, monkeypatch):

@@ -375,7 +375,7 @@ Use `--comparison-style` to select the initial overlay:
 | `background+isolines` | filled colors in the background | black isolines on top |
 | `isolines+background` | black isolines | filled colors in the background |
 | `both-filled` | translucent filled colors | translucent filled colors |
-| `both-isolines` | blue isolines | red isolines |
+| `both-isolines` | solid blue isolines | dashed red isolines |
 | `difference` | interpolated onto solution 2 mesh | `solution 2 - solution 1` |
 
 Press `o` in the interactive viewer to cycle through these styles. All styles use one
@@ -392,6 +392,8 @@ Press `v` to enter explicit shared limits as `vmin,vmax`; the values must be fin
 The outer domain boundaries are shown in grey by default: solution 1 is solid grey and
 solution 2 is dashed grey. Press `b` to toggle these boundaries independently of the
 full mesh. For saved comparison plots, use `--no-domain-edge` to hide them.
+In `both-isolines` mode, the legend identifies each solution by its mesh filename
+and immediate parent folder; its line styles match the domain boundaries.
 Use `--colormap` to select a comparison color map. The available maps are `viridis`,
 `plasma`, `inferno`, `magma`, `cividis`, `YlGnBu`, `YlOrRd`, `coolwarm`, `RdBu_r`,
 `seismic`, `Spectral` and `turbo`. Difference mode defaults to `RdBu_r`; other filled

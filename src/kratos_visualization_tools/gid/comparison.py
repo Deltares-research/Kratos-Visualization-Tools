@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import Normalize
+from matplotlib.lines import Line2D
 from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation, sample_scalar_at_points
 from .models import SolutionData, parse_result_step
@@ -151,7 +152,7 @@ class ComparisonViewer:
                 c=scalar[valid], cmap=cmap, norm=norm, s=10, alpha=alpha,
             )
 
-    def _draw_isolines(self, field, norm, color, label):
+    def _draw_isolines(self, field, norm, color, label, linestyle="solid"):
         scalar = field["scalar"]
         valid = np.isfinite(scalar)
         if field["tri"] is not None and np.count_nonzero(valid) >= 3:
@@ -164,6 +165,7 @@ class ComparisonViewer:
                 color=color,
                 count=self.contour_levels,
                 show_labels=self.show_isoline_labels,
+                linestyle=linestyle,
             )
         elif np.any(valid):
             self.ax0.scatter(
@@ -288,8 +290,8 @@ class ComparisonViewer:
             self._draw_filled(second_field, norm, self.current_colormap, 0.45)
         else:
             if self.show_isolines:
-                self._draw_isolines(first_field, norm, "tab:blue", self.solutions[0].label)
-                self._draw_isolines(second_field, norm, "tab:red", self.solutions[1].label)
+                self._draw_isolines(first_field, norm, "tab:blue", "_nolegend_", "solid")
+                self._draw_isolines(second_field, norm, "tab:red", "_nolegend_", "dashed")
         return plot_cmap, plot_label
 
     def _draw_comparison_overlays(self, first_field, second_field):
@@ -299,7 +301,6 @@ class ComparisonViewer:
                 path[:, 0], path[:, 1],
                 color="red", linewidth=1.0, alpha=0.8, label="Profile path",
             )
-            self.ax0.legend(loc="best")
         if self.show_domain_edge:
             draw_triangulation_boundary(self.ax0, first_field["tri"], color="dimgray", linestyle="-")
             draw_triangulation_boundary(self.ax0, second_field["tri"], color="dimgray", linestyle="--")
@@ -318,6 +319,21 @@ class ComparisonViewer:
                         color=color, linestyle=line_style,
                         linewidth=0.7, alpha=0.8,
                     )
+
+        if self.profile_path or (self.current_style == "both-isolines" and self.show_isolines):
+            handles, labels = self.ax0.get_legend_handles_labels()
+            if self.current_style == "both-isolines" and self.show_isolines:
+                solution_handles = [
+                    Line2D([], [], color=color, linestyle=linestyle)
+                    for color, linestyle in (("tab:blue", "-"), ("tab:red", "--"))
+                ]
+                solution_labels = [
+                    str(Path(solution.msh_path.parent.name) / solution.msh_path.name)
+                    for solution in self.solutions
+                ]
+                handles = solution_handles + handles
+                labels = solution_labels + labels
+            self.ax0.legend(handles, labels, loc="best")
 
     def _draw_comparison_profiles(self, first_field, second_field):
         if not (self.show_profile and self.ax1 is not None):

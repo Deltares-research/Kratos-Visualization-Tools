@@ -43,8 +43,9 @@ def draw_scalar_isolines(
     color: str = "black",
     count: int = 12,
     show_labels: bool = False,
+    linestyle: str = "solid",
 ):
-    """Draw explicitly solid isolines over a scalar triangulation."""
+    """Draw isolines over a scalar triangulation."""
     if tri is None or count < 2:
         return None
     valid = np.isfinite(scalar)
@@ -70,7 +71,7 @@ def draw_scalar_isolines(
         levels=levels,
         colors=color,
         linewidths=0.8,
-        linestyles="solid",
+        linestyles=linestyle,
     )
     if show_labels:
         ax.clabel(contours, inline=True, inline_spacing=3, fontsize=7, fmt="%g")

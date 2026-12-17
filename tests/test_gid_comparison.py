@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import visualize_gid_results as viz
+from kratos_visualization_tools.gid import comparison
 
 from conftest import (
     close_viewer_figures,
@@ -433,6 +434,51 @@ def test_comparison_viewer_renders_profile_path(tmp_path):
         assert viewer.ax1 is not None
         assert viewer.ax1.get_ylabel() == "distance"
         assert viewer._get_profile_data(viewer.solutions[0], viewer.fields[0]) is not None
+    finally:
+        close_viewer_figures(viewer)
+
+
+def test_both_isolines_styles_and_legend_include_profile_path(tmp_path, monkeypatch):
+    first, second = load_comparison_solutions(tmp_path)
+    first.msh_path = tmp_path / "first_folder" / "same.post.msh"
+    second.msh_path = tmp_path / "second_folder" / "same.post.msh"
+    contours = []
+    draw_isolines = comparison.draw_scalar_isolines
+
+    def capture_isolines(*args, **kwargs):
+        contour = draw_isolines(*args, **kwargs)
+        contours.append(contour)
+        return contour
+
+    monkeypatch.setattr(comparison, "draw_scalar_isolines", capture_isolines)
+    viewer = make_comparison_viewer(
+        first, second, style="both-isolines",
+        profile_path=[(0.0, 0.0), (0.5, 0.0)],
+    )
+    try:
+        assert len(contours) == 2
+        first_lines, second_lines = (
+            contour if hasattr(contour, "get_linestyles") else contour.collections[0]
+            for contour in contours
+        )
+        assert all(style[1] is None for style in first_lines.get_linestyles())
+        assert all(style[1] is not None for style in second_lines.get_linestyles())
+        np.testing.assert_allclose(first_lines.get_edgecolors()[0], viz.plt.matplotlib.colors.to_rgba("tab:blue"))
+        np.testing.assert_allclose(second_lines.get_edgecolors()[0], viz.plt.matplotlib.colors.to_rgba("tab:red"))
+
+        legend = viewer.ax0.get_legend()
+        assert [text.get_text() for text in legend.get_texts()] == [
+            str(Path("first_folder") / "same.post.msh"),
+            str(Path("second_folder") / "same.post.msh"),
+            "Profile path",
+        ]
+        assert [handle.get_linestyle() for handle in legend.get_lines()] == ["-", "--", "-"]
+        viewer.show_isolines = False
+        viewer.update_plot()
+        assert [text.get_text() for text in viewer.ax0.get_legend().get_texts()] == ["Profile path"]
+        viewer.profile_path = None
+        viewer.update_plot()
+        assert viewer.ax0.get_legend() is None
     finally:
         close_viewer_figures(viewer)
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -111,6 +112,18 @@ def test_comparison_control_panel_is_compact(window, app):
     buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
     for label in ("Inspect nearest", "Inspect interpolated"):
         assert buttons[label].fontMetrics().horizontalAdvance(label) + 10 <= buttons[label].width()
+
+
+def test_comparison_gui_shows_isoline_legend(window):
+    window.style.setCurrentText("both-isolines")
+    legend = window.viewer.ax0.get_legend()
+    assert [text.get_text() for text in legend.get_texts()] == [
+        str(Path(solution.msh_path.parent.name) / solution.msh_path.name)
+        for solution in window.viewer.solutions
+    ]
+    assert [line.get_linestyle() for line in legend.get_lines()] == ["-", "--"]
+    window.style.setCurrentText("both-filled")
+    assert window.viewer.ax0.get_legend() is None
 
 
 def test_apply_profile_shows_hidden_comparison_profiles(window):

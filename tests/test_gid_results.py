@@ -120,6 +120,7 @@ def test_format_result_line_handles_empty_scalar_vector_and_matrix_values():
 
 def test_build_node_report_formats_values_missing_nodes_and_errors():
     viewer = viz.InteractiveViewer.__new__(viz.InteractiveViewer)
+    viewer.all_nodes = {7: (1.0, 2.0, 0.0)}
     viewer.result_names = ["PRESSURE", "DISPLACEMENT", "STRESS", "MISSING", "BROKEN"]
     viewer.headers = [viz.ResultHeader("PRESSURE", 3, "Scalar", "OnNodes", None, 1)]
     viewer.get_current_step = lambda: 2
@@ -151,6 +152,7 @@ def test_build_node_report_formats_values_missing_nodes_and_errors():
 
 def test_build_node_report_uses_latest_header_step_when_current_step_fails():
     viewer = viz.InteractiveViewer.__new__(viz.InteractiveViewer)
+    viewer.all_nodes = {1: (0.0, 0.0, 0.0)}
     viewer.result_names = ["PRESSURE"]
     viewer.headers = [
         viz.ResultHeader("PRESSURE", 2, "Scalar", "OnNodes", None, 1),

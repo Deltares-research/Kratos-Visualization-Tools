@@ -334,7 +334,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
                     lambda value: self.change("mesh_quality_metric", value))
                 self.mesh_quality.setToolTip(
                     "Show the result field with mesh lines, or color surface elements by quality.")
-                quality_lines = QtWidgets.QCheckBox("Quality mesh lines")
+                quality_lines = QtWidgets.QCheckBox("Quality mesh\nlines")
                 quality_lines.setToolTip("Show element outlines on mesh quality plots.")
                 self.form.addRow(quality_lines)
                 quality_lines.toggled.connect(

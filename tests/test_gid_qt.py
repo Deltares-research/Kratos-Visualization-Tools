@@ -516,6 +516,9 @@ def test_control_panel_is_compact_with_long_result_names(window, app):
     assert panel.width() == 240
     assert panel.horizontalScrollBar().maximum() == 0
     assert window.viewer.canvas.width() > panel.width()
+    quality_lines = window.checks["show_quality_mesh_lines"]
+    assert quality_lines.width() >= quality_lines.minimumSizeHint().width()
+    assert quality_lines.height() >= quality_lines.minimumSizeHint().height()
 
 
 def test_apply_profile_shows_hidden_profile_in_folder_mode(app, options, tmp_path):

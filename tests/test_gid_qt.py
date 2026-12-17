@@ -1092,6 +1092,117 @@ def test_folder_play_and_lifecycle(app, options, tmp_path):
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
+def test_play_uses_shared_scale_for_calculated_field_and_restores_auto(window):
+    window.define_calculated_field("DOUBLE", "PRESSURE * 2")
+    assert window.viewer.colorbars[0].mappable.get_clim() == (20.0, 24.0)
+    window.toggle_play()
+    assert window.timer.isActive()
+    assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 24.0)
+    window.advance_frame()
+    assert window.viewer.get_current_step() == 1
+    assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 24.0)
+    window.toggle_play()
+    assert not window.timer.isActive()
+    assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 4.0)
+
+
+def test_play_uses_shared_gradient_range(window):
+    window.define_calculated_field("SQUARED", "PRESSURE * PRESSURE")
+    window.checks["show_gradient"].click()
+    window.toggle_play()
+    expected = (np.sqrt(17.0), np.sqrt(2377.0))
+    assert window.viewer.colorbars[0].mappable.get_clim() == pytest.approx(expected)
+    window.advance_frame()
+    assert window.viewer.colorbars[0].mappable.get_clim() == pytest.approx(expected)
+    window.checks["show_gradient"].click()
+    assert not window.timer.isActive()
+    assert window.viewer.animation_scale is None
+
+
+def test_play_shared_scale_across_folder_stages(app, options, tmp_path):
+    second_mesh, second_result = tmp_path / "second.post.msh", tmp_path / "second.post.res"
+    write_second_mesh(second_mesh)
+    write_second_results(second_result)
+    options["solution_paths"] = (
+        (tmp_path / "model.post.msh", options["res_path"]), (second_mesh, second_result))
+    window = GidMainWindow(**options)
+    try:
+        window.toggle_play()
+        assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 22.0)
+        window.advance_frame()
+        assert window.viewer.solution_index == 1
+        assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 22.0)
+        window.toggle_play()
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_play_shares_mesh_quality_scale_across_folder_stages(app, options, tmp_path):
+    second_mesh, second_result = tmp_path / "second.post.msh", tmp_path / "second.post.res"
+    write_second_mesh(second_mesh)
+    write_second_results(second_result)
+    options["solution_paths"] = (
+        (tmp_path / "model.post.msh", options["res_path"]), (second_mesh, second_result))
+    window = GidMainWindow(**options)
+    try:
+        window.checks["show_mesh"].click()
+        window.mesh_quality.setCurrentText("Element size")
+        window.toggle_play()
+        initial = window.viewer.colorbars[0].mappable.get_clim()
+        assert initial == pytest.approx((np.sqrt(0.5), np.sqrt(2.0)))
+        window.advance_frame()
+        assert window.viewer.solution_index == 1
+        assert window.viewer.colorbars[0].mappable.get_clim() == pytest.approx(initial)
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_play_uses_vector_magnitude_and_stops_when_component_changes(app, options):
+    with options["res_path"].open("a", encoding="utf-8") as file:
+        file.write('Result "DISPLACEMENT" "Load" 1 Vector OnNodes\nValues\n'
+                   '1 0 0\n2 0 1\n3 0 2\nEnd Values\n')
+    options["headers"] = scan_result_headers(options["res_path"])
+    options["initial_result"] = "DISPLACEMENT"
+    window = GidMainWindow(**options)
+    try:
+        window.toggle_play()
+        assert window.timer.isActive()
+        assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 5.0)
+        window.advance_frame()
+        assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 5.0)
+        window.component.setCurrentText("x")
+        assert not window.timer.isActive()
+        assert window.viewer.animation_scale is None
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_play_scale_failure_is_visible_and_preserves_state(window, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(window.viewer, "_build_animation_frames", lambda: [
+        (0, "PRESSURE", "1"), (0, "DISPLACEMENT", "2")])
+    assert not window.run_action(window.toggle_play)
+    assert "unavailable in a stage" in warnings[-1]
+    assert not window.timer.isActive()
+    assert window.viewer.animation_scale is None
+    assert window.viewer.get_current_step() == 2
+    assert window.viewer.colorbars[0].mappable.get_clim() == (10.0, 12.0)
+
+
+def test_playback_scale_scan_preserves_current_result_and_step(window):
+    viewer = window.viewer
+    before = (viewer.res_path, viewer.current_result, viewer.get_current_step(),
+              viewer.colorbars[0].mappable.get_clim())
+    viewer.animation_frames = viewer._build_animation_frames()
+    assert viewer._calculate_animation_scale() == (0.0, 12.0)
+    assert (viewer.res_path, viewer.current_result, viewer.get_current_step(),
+            viewer.colorbars[0].mappable.get_clim()) == before
+
+
 def test_location_switching(app, options, monkeypatch):
     warnings = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))

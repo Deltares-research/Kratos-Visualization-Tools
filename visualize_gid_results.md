@@ -84,6 +84,12 @@ step or the next stage's first step. Navigation wraps between the folder's
 first and last stages. With a single solution, it cycles through that file's
 steps. The **Solution** dropdown still allows switching stages directly.
 Playback also supports browsing time steps across folder solutions.
+During playback, the field color scale is shared across all playback frames,
+including folder stages and calculated fields. Starting playback scans those
+frames to determine the range, which can take time for large results. Pausing
+or changing the selected field, component, gradient or section restores the
+automatic per-step scale. Playback reports an error if the selected result is
+unavailable in a stage rather than mixing different fields on one scale.
 
 #### Calculated fields
 

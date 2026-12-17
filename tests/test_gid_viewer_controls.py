@@ -244,8 +244,12 @@ def test_interactive_viewer_animates_all_solutions_and_steps(tmp_path, monkeypat
         monkeypatch.setattr(viz.animation, "FuncAnimation", lambda *args, **kwargs: fake_animation)
         viewer._toggle_animation()
         assert viewer.animation_running
+        assert viewer.colorbars[0].mappable.get_clim() == (0.0, 32.0)
+        viewer._advance_animation_frame(2)
+        assert viewer.colorbars[0].mappable.get_clim() == (0.0, 32.0)
         viewer._toggle_animation()
         assert not viewer.animation_running
+        assert viewer.colorbars[0].mappable.get_clim() == (20.0, 22.0)
         assert fake_animation.event_source.stopped
 
         viewer._advance_animation_frame(2)

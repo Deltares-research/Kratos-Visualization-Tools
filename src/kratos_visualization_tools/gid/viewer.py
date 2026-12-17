@@ -7,6 +7,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from copy import copy
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
@@ -192,6 +193,7 @@ class InteractiveViewer:
         self.animation = None
         self.animation_frames = []
         self.animation_running = False
+        self.animation_scale = None
         
         # Profile export data
         self.profile_y_data = None  # numpy array of y coordinates
@@ -357,7 +359,7 @@ class InteractiveViewer:
         self.result_cache = {}
         self._reset_view_bounds()
 
-    def _switch_solution(self, offset: int):
+    def _switch_solution(self, offset: int, redraw: bool = True):
         if len(self.solution_paths) < 2:
             return
         solution_index = (self.solution_index + offset) % len(self.solution_paths)
@@ -420,7 +422,8 @@ class InteractiveViewer:
         ):
             self.current_location = None
         self.result_cache.clear()
-        self.update_plot()
+        if redraw:
+            self.update_plot()
 
     def _jump_to_step(self, offset: int):
         steps = self.get_available_steps()
@@ -458,18 +461,65 @@ class InteractiveViewer:
         self.current_location = None
         self.update_plot()
 
+    def _animation_location(self):
+        return None
+
+    def _calculate_animation_scale(self):
+        if any(result_name != self.current_result for _, result_name, _ in self.animation_frames):
+            raise ValueError(
+                f"Cannot share a playback scale: '{self.current_result}' is unavailable in a stage."
+            )
+        probe = copy(self)
+        probe.fig = None
+        probe.result_cache = {}
+        probe._quality_cache_mesh = None
+        probe._quality_cache = {}
+        location = self._animation_location()
+        minimum, maximum = math.inf, -math.inf
+        for solution_index, result_name, step in self.animation_frames:
+            try:
+                if probe.solution_paths and solution_index != probe.solution_index:
+                    probe._switch_solution(solution_index - probe.solution_index, redraw=False)
+                probe.current_result = result_name
+                probe.result_idx = probe.result_names.index(result_name)
+                probe.current_step_str = step
+                probe.current_location = location
+                _, result_type, values = probe._load_plot_data()
+                if probe.show_mesh and probe.mesh_quality_metric != "Result field":
+                    _, quality, _ = probe._mesh_quality_data()
+                    finite = np.asarray(quality)
+                else:
+                    _, _, scalar, _, _, active_mask = probe._compute_plot_arrays(result_type, values)
+                    finite = scalar[active_mask & np.isfinite(scalar)]
+            except (OSError, ValueError, RuntimeError) as exc:
+                path = (self.solution_paths[solution_index][1]
+                        if self.solution_paths else self.res_path)
+                raise ValueError(
+                    f"Cannot calculate playback scale for {path.name}, "
+                    f"{result_name}, step {step}: {exc}"
+                ) from exc
+            probe.result_cache.clear()
+            if finite.size:
+                minimum = min(minimum, float(np.min(finite)))
+                maximum = max(maximum, float(np.max(finite)))
+        if not math.isfinite(minimum):
+            raise ValueError("Cannot calculate playback scale: no finite field values.")
+        if minimum == maximum:
+            maximum = minimum + 1e-12
+        return minimum, maximum
+
     def _toggle_animation(self):
         if self.animation_running:
-            self.animation_running = False
-            if self.animation is not None:
-                self.animation.event_source.stop()
-            self.draw_menu()
+            self._stop_animation()
+            self.update_plot()
             return
 
         self.animation_frames = self._build_animation_frames()
         if len(self.animation_frames) < 2:
             return
+        self.animation_scale = self._calculate_animation_scale()
         self.animation_running = True
+        self.update_plot()
         self.animation = animation.FuncAnimation(
             self.fig,
             self._advance_animation_frame,
@@ -482,6 +532,7 @@ class InteractiveViewer:
 
     def _stop_animation(self):
         self.animation_running = False
+        self.animation_scale = None
         if self.animation is not None:
             self.animation.event_source.stop()
 
@@ -623,6 +674,8 @@ class InteractiveViewer:
             vmax = float(np.nanmax(displayed_values[valid_displayed]))
             if vmin == vmax:
                 vmax = vmin + 1e-12
+        if self.animation_scale is not None:
+            vmin, vmax = self.animation_scale
 
         result_tri = finite_result_triangulation(self.tri, scalar)
         if result_tri is not None and np.any(valid) and self.active_filter is None and (
@@ -827,7 +880,7 @@ class InteractiveViewer:
         self.fig.canvas.draw()
         self.fig.set_layout_engine(None)
 
-    def _render_mesh_quality(self):
+    def _mesh_quality_data(self):
         is_section = isinstance(self.all_nodes, SectionNodes)
         tetrahedra = dict(self.all_nodes.tetrahedra) if is_section else None
         if (self._quality_cache_mesh is None
@@ -868,9 +921,15 @@ class InteractiveViewer:
             values.append(value)
         if not values:
             raise ValueError("No visible surface elements have a finite mesh quality value.")
+        return polygons, values, omitted
+
+    def _render_mesh_quality(self):
+        polygons, values, omitted = self._mesh_quality_data()
         collection = PolyCollection(
             polygons, array=np.asarray(values), cmap=self.current_colormap,
             edgecolors="black" if self.show_quality_mesh_lines else "none", linewidths=0.3)
+        if self.animation_scale is not None:
+            collection.set_clim(*self.animation_scale)
         self.ax0.add_collection(collection, autolim=False)
         median = float(np.median(values))
         omitted_label = f", {omitted} undefined omitted" if omitted else ""
@@ -1620,6 +1679,8 @@ class InteractiveViewer:
         action = key_actions.get(event.key)
         if action is None:
             return
+        if self.animation_running and event.key in ("n", "p", "N", "P", "j", "k", "x", "y", "z", "g", "M", "t", "d"):
+            self._stop_animation()
         action()
 
     def _reset_view(self):

@@ -249,6 +249,9 @@ class QtInteractiveViewer(InteractiveViewer):
         self.current_location = location
         self.update_plot()
 
+    def _animation_location(self):
+        return self.current_location
+
     def _show_info_popup(self, text):
         self.window.report.setPlainText(text)
         self.window.report.show()
@@ -433,11 +436,12 @@ class GidMainWindow(QtWidgets.QMainWindow):
             self.sync_controls()
             return True
         except (OSError, ValueError, RuntimeError) as exc:
-            self.timer.stop()
+            self._stop_playback()
             # Axes/colorbars may already have been replaced before rendering failed.
             for name in self._render_state_names:
                 previous_state[name] = getattr(self.viewer, name)
             self.viewer.__dict__.update(previous_state)
+            self.viewer.animation_scale = None
             message = str(exc)
             try:
                 self.redraw()
@@ -471,6 +475,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             lambda source, location: self.viewer._load_cached_values(source, step, location),
             self.viewer.tri,
         )
+        self._stop_playback()
         v = self.viewer
         v.calculated_fields = {**v.calculated_fields, name: formula}
         v.headers = v._calculated_headers(original)
@@ -608,32 +613,35 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.toolbar.update()
 
     def change(self, attribute, value):
+        if attribute in ("current_component", "current_tensor_component", "show_gradient",
+                         "show_mesh", "mesh_quality_metric"):
+            self._stop_playback()
         setattr(self.viewer, attribute, value)
         self.redraw()
 
     def select_result(self, value):
         v = self.viewer
-        self.timer.stop()
+        self._stop_playback()
         v._jump_to_result(v.result_names.index(value) - v.result_idx)
 
     def select_solution(self, value):
-        self.timer.stop()
+        self._stop_playback()
         index = self.solution.currentIndex()
         self.viewer._switch_solution(index - self.viewer.solution_index)
 
     def select_location(self, value):
-        self.timer.stop()
+        self._stop_playback()
         self.viewer.current_location = value
         self.viewer.current_step_str = "latest"
         self.redraw()
 
     def select_step(self, value):
-        self.timer.stop()
+        self._stop_playback()
         self.viewer.current_step_str = value
         self.redraw()
 
     def move_step(self, offset):
-        self.timer.stop()
+        self._stop_playback()
         index = self.step.currentIndex() + offset
         if len(self.viewer.solution_paths) > 1 and not 0 <= index < self.step.count():
             self.viewer.current_step_str = "latest"
@@ -645,16 +653,23 @@ class GidMainWindow(QtWidgets.QMainWindow):
         else:
             self.select_step(self.step.itemText(index % self.step.count()))
 
+    def _stop_playback(self):
+        self.timer.stop()
+        self.viewer.animation_scale = None
+
     def toggle_play(self):
         if self.timer.isActive():
-            self.timer.stop()
+            self._stop_playback()
+            self.redraw()
         else:
             self.viewer.animation_frames = self.viewer._build_animation_frames()
             if len(self.viewer.animation_frames) > 1:
+                self.viewer.animation_scale = self.viewer._calculate_animation_scale()
                 current = (self.viewer.solution_index, self.viewer.current_result,
                            str(self.viewer.get_current_step()))
                 self.frame_index = (self.viewer.animation_frames.index(current)
                                     if current in self.viewer.animation_frames else -1)
+                self.redraw()
                 self.timer.start()
 
     def advance_frame(self):
@@ -662,6 +677,8 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.viewer._advance_animation_frame(self.frame_index)
 
     def select_profile_wall(self, value):
+        if self.viewer.show_gradient:
+            self._stop_playback()
         selection = self.wall.currentData()
         self.viewer.profile_all_walls = selection == "all"
         self.viewer.profile_wall = None if self.viewer.profile_all_walls else selection
@@ -691,7 +708,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.redraw()
 
     def apply_section(self):
-        self.timer.stop()
+        self._stop_playback()
         self.viewer.set_section(self.section_axis.currentText(), float(self.section_z.text()))
         self.viewer.update_plot()
         self.toolbar.update()

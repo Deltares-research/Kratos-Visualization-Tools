@@ -12,10 +12,12 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import animation
+from matplotlib.collections import PolyCollection
 from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, compute_nodal_gradient, field_scalar_value, finite_difference_gradient, finite_result_triangulation, reduce_result_value, sample_profile_path_from_triangulation, sample_vertical_profile_from_triangulation, tensor_component, triangulation_from_connectivity, vector_component
 from .exports import build_output_path, build_result_export_path
 from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
+from .mesh_quality import element_quality, tetrahedron_quality
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
 from .drawing import draw_element_mesh, draw_scalar_isolines
 from .results import load_result_values, pick_step
@@ -90,6 +92,10 @@ class InteractiveViewer:
         self.profile_path = tuple(profile_path) if profile_path else None
         self.x_tol = float(x_tol)
         self.show_mesh = initial_show_mesh
+        self.mesh_quality_metric = "Result field"
+        self.show_quality_mesh_lines = True
+        self._quality_cache_mesh = None
+        self._quality_cache = {}
         self.show_deformation = initial_show_deformation and self._is_displacement_result()
         self.deformation_scale = float(initial_deformation_scale)
         if not math.isfinite(self.deformation_scale) or self.deformation_scale <= 0.0:
@@ -821,6 +827,57 @@ class InteractiveViewer:
         self.fig.canvas.draw()
         self.fig.set_layout_engine(None)
 
+    def _render_mesh_quality(self):
+        is_section = isinstance(self.all_nodes, SectionNodes)
+        tetrahedra = dict(self.all_nodes.tetrahedra) if is_section else None
+        if (self._quality_cache_mesh is None
+                or self._quality_cache_mesh[0] is not self.all_nodes
+                or self._quality_cache_mesh[1] is not self.surface_elements):
+            self._quality_cache_mesh = (self.all_nodes, self.surface_elements)
+            self._quality_cache = {}
+        polygons, values = [], []
+        omitted = 0
+        for element_id, connected in self.surface_elements:
+            if self.active_filter is not None and not all(
+                    node in self.active_filter.node_ids for node in connected):
+                continue
+            source_nodes = tetrahedra[element_id] if is_section else connected
+            key = tuple(source_nodes)
+            if key not in self._quality_cache:
+                self._quality_cache[key] = (
+                    tetrahedron_quality(self.all_nodes.source_nodes, source_nodes)
+                    if is_section else element_quality(self.all_nodes, connected))
+            metrics = self._quality_cache[key]
+            value = metrics[self.mesh_quality_metric]
+            if not np.isfinite(value):
+                omitted += 1
+                continue
+            if is_section:
+                indices = range(len(connected))
+            elif len(connected) == 6:
+                indices = (0, 3, 1, 4, 2, 5)
+            elif len(connected) in (8, 9):
+                indices = (0, 4, 1, 5, 2, 6, 3, 7)
+            elif len(connected) == 10:
+                indices = (0, 1, 2)
+            else:
+                indices = range(len(connected))
+            axes = self._plot_axes()
+            polygons.append([[self.all_nodes[connected[i]][axis] for axis in axes]
+                             for i in indices])
+            values.append(value)
+        if not values:
+            raise ValueError("No visible surface elements have a finite mesh quality value.")
+        collection = PolyCollection(
+            polygons, array=np.asarray(values), cmap=self.current_colormap,
+            edgecolors="black" if self.show_quality_mesh_lines else "none", linewidths=0.3)
+        self.ax0.add_collection(collection, autolim=False)
+        median = float(np.median(values))
+        omitted_label = f", {omitted} undefined omitted" if omitted else ""
+        self.colorbars.append(self.fig.colorbar(
+            collection, ax=self.ax0,
+            label=f"{self.mesh_quality_metric} (median: {median:g}{omitted_label})"))
+
     def update_plot(self):
         self._ensure_plot_figure()
         step, result_type, values, plot_state = self._load_plot_state()
@@ -828,9 +885,17 @@ class InteractiveViewer:
             return
 
         is_vector, plot_xy, scalar, ux, uy, active_point_mask = plot_state
-        self._render_field_plot(scalar, ux, uy, plot_xy, result_type, active_point_mask, is_vector)
+        quality_visible = self.show_mesh and self.mesh_quality_metric != "Result field"
+        if quality_visible:
+            self._render_mesh_quality()
+        else:
+            self._render_field_plot(scalar, ux, uy, plot_xy, result_type, active_point_mask, is_vector)
         self._render_profile_panel(scalar, result_type, values, plot_xy, active_point_mask, is_vector)
         self._finalize_plot_layout(step)
+        if quality_visible:
+            suffix = " (original tetrahedra)" if isinstance(self.all_nodes, SectionNodes) else ""
+            self.ax0.set_title(f"Mesh quality: {self.mesh_quality_metric}{suffix}")
+            self.fig.canvas.draw_idle()
 
     def draw_menu(self):
         for artist in self.menu_artists:

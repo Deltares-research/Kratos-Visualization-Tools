@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 
 import visualize_gid_results as viz
+from kratos_visualization_tools.gid.mesh_quality import element_quality, tetrahedron_quality
+from kratos_visualization_tools.gid.models import ActiveSubmodelPart
 
 from conftest import (
     close_viewer_figures,
@@ -59,6 +61,61 @@ def test_interactive_viewer_update_plot_refreshes_mesh(tmp_path):
 
         viewer.show_mesh = True
         viewer.update_plot()
+        assert viewer.ax0.lines
+    finally:
+        close_viewer_figures(viewer)
+
+
+def test_mesh_quality_matches_analyzer_for_triangles_and_q9():
+    triangle = {1: (0, 0, 0), 2: (2, 0, 0), 3: (0, 2, 0)}
+    metrics = element_quality(triangle, [1, 2, 3])
+    assert metrics["Element size"] == pytest.approx(np.sqrt(2))
+    assert metrics["Aspect ratio"] == pytest.approx(np.sqrt(2))
+    assert metrics["Skewness"] == pytest.approx(1 - np.sqrt(3) / 2)
+    assert metrics["Scaled Jacobian"] == pytest.approx(1)
+    assert metrics["Minimum angle"] == pytest.approx(45)
+    assert metrics["Maximum angle"] == pytest.approx(90)
+
+    q9 = dict(enumerate([
+        (0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0),
+        (1, 0, 0), (2, 1, 0), (1, 2, 0), (0, 1, 0), (1, 1, 0),
+    ], start=1))
+    assert element_quality(q9, list(q9))["Element size"] == pytest.approx(2)
+    q9[9] = (1, 1.5, 0)
+    assert element_quality(q9, list(q9))["Minimum angle"] < 45
+    with pytest.raises(ValueError, match="missing nodes"):
+        element_quality(triangle, [1, 2, 4])
+    assert np.isnan(element_quality(triangle, [1, 2, 1])["Aspect ratio"])
+
+    tetrahedron = {**triangle, 4: (0, 0, 2)}
+    metrics = tetrahedron_quality(tetrahedron, [1, 2, 3, 4])
+    assert metrics["Element size"] == pytest.approx((8 / 6) ** (1 / 3))
+    assert metrics["Scaled Jacobian"] == pytest.approx(1)
+
+
+def test_mesh_quality_display_uses_element_values_and_restores_result(tmp_path):
+    viewer = make_single_viewer(
+        tmp_path,
+        all_nodes={1: (0, 0, 0), 2: (1, 0, 0), 3: (0, 1, 0),
+                   4: (3, 0, 0), 5: (1, 2, 0)},
+        triangles=[(1, 2, 3), (2, 4, 5)],
+        surface_elements=[(1, [1, 2, 3]), (2, [2, 4, 5])],
+    )
+    try:
+        viewer.show_mesh = True
+        viewer.mesh_quality_metric = "Element size"
+        viewer.update_plot()
+        collection = viewer.ax0.collections[0]
+        np.testing.assert_allclose(collection.get_array(), [np.sqrt(0.5), np.sqrt(2)])
+        assert "median:" in viewer.colorbars[0].ax.get_ylabel()
+        assert viewer.ax0.get_title() == "Mesh quality: Element size"
+        viewer.active_filter = ActiveSubmodelPart("part", {1, 2, 3}, set())
+        viewer.update_plot()
+        np.testing.assert_allclose(viewer.ax0.collections[0].get_array(), [np.sqrt(0.5)])
+        viewer.active_filter = None
+        viewer.mesh_quality_metric = "Result field"
+        viewer.update_plot()
+        assert viewer.ax0.get_title() == "PRESSURE @ step 2"
         assert viewer.ax0.lines
     finally:
         close_viewer_figures(viewer)

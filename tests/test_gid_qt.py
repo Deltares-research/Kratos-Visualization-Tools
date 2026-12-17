@@ -127,6 +127,38 @@ def test_selectors_and_controls(window, app):
     app.processEvents()
 
 
+def test_mesh_display_selector_switches_quality_and_back(window):
+    assert not window.mesh_quality.isEnabled()
+    quality_lines = window.checks["show_quality_mesh_lines"]
+    assert quality_lines.isChecked() and not quality_lines.isEnabled()
+    window.checks["show_mesh"].click()
+    assert window.mesh_quality.isEnabled()
+    assert not quality_lines.isEnabled()
+    window.mesh_quality.setCurrentText("Element size")
+    assert quality_lines.isEnabled()
+    assert window.viewer.ax0.get_title() == "Mesh quality: Element size"
+    assert "median:" in window.viewer.colorbars[0].ax.get_ylabel()
+    collection = window.viewer.ax0.collections[0]
+    np.testing.assert_allclose(collection.get_edgecolors(), [[0, 0, 0, 1]])
+    values = collection.get_array().copy()
+    quality_lines.click()
+    collection = window.viewer.ax0.collections[0]
+    assert len(collection.get_edgecolors()) == 0
+    np.testing.assert_allclose(collection.get_array(), values)
+    window.mesh_quality.setCurrentText("Skewness")
+    assert window.viewer.ax0.get_title() == "Mesh quality: Skewness"
+    assert len(window.viewer.ax0.collections[0].get_edgecolors()) == 0
+    window.mesh_quality.setCurrentText("Result field")
+    assert window.viewer.ax0.get_title() == "PRESSURE @ step 2"
+    assert not quality_lines.isEnabled()
+    assert window.viewer.show_mesh
+    assert window.viewer.ax0.lines
+    window.mesh_quality.setCurrentText("Skewness")
+    assert not quality_lines.isChecked()
+    quality_lines.click()
+    np.testing.assert_allclose(window.viewer.ax0.collections[0].get_edgecolors(), [[0, 0, 0, 1]])
+
+
 def test_tetrahedral_section_control_updates_plot_and_values(app, tmp_path, monkeypatch):
     mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
     write_tetrahedral_case(mesh, result)
@@ -170,6 +202,33 @@ def test_tetrahedral_section_control_updates_plot_and_values(app, tmp_path, monk
         window.section_button.click()
         assert window.viewer.all_nodes.z == 0.3
         assert errors and "between" in errors[0]
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_tetrahedral_section_displays_original_element_quality(app, tmp_path):
+    mesh, result = tmp_path / "cube.post.msh", tmp_path / "cube.post.res"
+    write_tetrahedral_case(mesh, result)
+    nodes, triangles, elements, lines, _ = parse_post_msh(mesh)
+    window = GidMainWindow(
+        headers=scan_result_headers(result), res_path=result, all_nodes=nodes,
+        triangles=triangles, surface_elements=elements, line_meshes=lines,
+        profile_nodes=set(), initial_result="PRESSURE", initial_step="1",
+        initial_location=None, profile_x=0.5, x_tol=0.35,
+        initial_tensor_component="trace", active_filter=None)
+    try:
+        window.checks["show_mesh"].click()
+        window.mesh_quality.setCurrentText("Element size")
+        window.section_z.setText("0.5")
+        window.section_button.click()
+        assert "original tetrahedra" in window.viewer.ax0.get_title()
+        np.testing.assert_allclose(
+            window.viewer.ax0.collections[0].get_array(), (1 / 6) ** (1 / 3))
+        window.section_axis.setCurrentText("x")
+        window.section_button.click()
+        np.testing.assert_allclose(
+            window.viewer.ax0.collections[0].get_array(), (1 / 6) ** (1 / 3))
     finally:
         window.close()
         app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)

@@ -48,6 +48,30 @@ keyboard-only browsing. Display controls expose mesh, gradients, isolines,
 labels, profiles, and displacement deformation. Image/settings and CSV exports
 are available through visible controls, and coordinate inspection displays a
 desktop report. **Previous step** and **Next step** browse time steps.
+
+In the single-solution desktop viewer, enable **Mesh** and use **Mesh display**
+to choose the usual result field with mesh lines, or color surface elements by
+element size, aspect ratio, skewness, scaled Jacobian, warpage, minimum/maximum
+angle, element quality, orthogonality, smoothness, or alignment. The colorbar reports the median of the finite
+values in the active-filtered mesh (or section), independent of zoom. Clear
+**Quality mesh lines** to hide element outlines on quality plots; this does not
+affect mesh lines on the result field. Size is the square root of the element
+area, in model length units. The measures follow the mesh-quality analyzer's
+definitions; aspect ratio uses the longest and shortest distances between corners, including
+quad diagonals. Quadratic triangles and 8-node quads use their corners for the
+calculation; 9-node quads use eight triangles around the center, as in the
+analyzer. For 9-node quads, warpage is normalized midside edge curvature.
+Missing nodes and unsupported topologies are reported as errors.
+Degenerate elements with undefined values are omitted for those measures.
+Line elements are not included. In a tetrahedral section, each polygon shows
+the quality of its original 3D tetrahedron; size is the cube root of its
+volume. The analyzer's angle, warpage, orthogonality and smoothness formulas
+use the tetrahedron's ordered nodes and are not standard tetrahedral measures.
+In quality mode the plot shows the original mesh geometry; result-field overlays
+are hidden. Profiles and coordinate inspection still refer to the selected
+simulation result. Mesh quality selection is session-only and is not available
+in comparison mode.
+
 The window title keeps only the filename. **Model summary** opens a selectable,
 read-only report with full mesh/result paths, node and element counts, available
 result fields, locations, and the time-step count/range. Counts describe the

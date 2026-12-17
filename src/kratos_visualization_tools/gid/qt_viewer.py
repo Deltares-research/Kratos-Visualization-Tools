@@ -18,6 +18,7 @@ from matplotlib.figure import Figure
 
 from .config import parse_profile_path
 from .models import TENSOR_COMPONENTS, VECTOR_COMPONENTS
+from .mesh_quality import QUALITY_METRICS
 from .parsing import detect_profile_nodes, load_values, scan_result_headers
 from .calculations import build_scalar_field_from_values, ordered_line_components, project_element_to_nodes, sample_scalar_at_points
 from .viewer import InteractiveViewer
@@ -327,6 +328,19 @@ class GidMainWindow(QtWidgets.QMainWindow):
             checkbox.toggled.connect(
                 lambda value, name=attribute: self.run_action(lambda: self.change(name, value)))
             self.checks[attribute] = checkbox
+            if attribute == "show_mesh":
+                self.mesh_quality = self.combo(
+                    "Mesh display", ("Result field",) + QUALITY_METRICS,
+                    lambda value: self.change("mesh_quality_metric", value))
+                self.mesh_quality.setToolTip(
+                    "Show the result field with mesh lines, or color surface elements by quality.")
+                quality_lines = QtWidgets.QCheckBox("Quality mesh lines")
+                quality_lines.setToolTip("Show element outlines on mesh quality plots.")
+                self.form.addRow(quality_lines)
+                quality_lines.toggled.connect(
+                    lambda value: self.run_action(
+                        lambda: self.change("show_quality_mesh_lines", value)))
+                self.checks["show_quality_mesh_lines"] = quality_lines
         self.levels = QtWidgets.QSpinBox()
         self.levels.setRange(2, 1000)
         self.form.addRow("Contour levels", self.levels)
@@ -535,6 +549,11 @@ class GidMainWindow(QtWidgets.QMainWindow):
             widget.blockSignals(True)
             widget.setChecked(getattr(v, attribute))
             widget.blockSignals(False)
+        self.set_combo(self.mesh_quality, ("Result field",) + QUALITY_METRICS,
+                       v.mesh_quality_metric)
+        self.mesh_quality.setEnabled(v.show_mesh)
+        self.checks["show_quality_mesh_lines"].setEnabled(
+            v.show_mesh and v.mesh_quality_metric != "Result field")
         for widget, value in ((self.scale, v.deformation_scale), (self.levels, v.contour_levels)):
             widget.blockSignals(True)
             widget.setValue(value)

@@ -160,6 +160,7 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
                 "x_tol": 0.1,
                 "show_gradient": True,
                 "show_mesh": True,
+                "show_walls": True,
                 "show_isolines": True,
                 "show_profile": True,
                 "show_isoline_labels": True,
@@ -193,6 +194,7 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
     assert captured["initial_component"] == "x"
     assert captured["initial_show_gradient"]
     assert captured["initial_show_mesh"]
+    assert captured["initial_show_walls"]
     assert captured["initial_colormap"] == "plasma"
     assert captured["color_scale"] == "symlog"
     assert captured["color_linthresh"] == 0.05

@@ -49,6 +49,15 @@ labels, profiles, and displacement deformation. Image/settings and CSV exports
 are available through visible controls, and coordinate inspection displays a
 desktop report. **Previous step** and **Next step** browse time steps.
 
+In the single/folder desktop viewer, enable **Show walls** to overlay all GiD
+`Linear` mesh blocks as bold black lines above the field. This uses the original
+wall geometry, including midside nodes, even when walls have no values for the
+selected result. It does not open a profile panel or enable mesh lines, and it
+remains independent of the selected field and deformation display. The checkbox
+is disabled when the current mesh has no line elements. Its state is saved and
+restored through **Settings…** and included in saved images. Older settings
+without this option leave walls hidden.
+
 In the single-solution desktop viewer, enable **Mesh** and use **Mesh display**
 to choose the usual result field with mesh lines, or color surface elements by
 element size, aspect ratio, skewness, scaled Jacobian, warpage, minimum/maximum

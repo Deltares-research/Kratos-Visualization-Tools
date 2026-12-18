@@ -11,6 +11,8 @@ import numpy as np
 import matplotlib.tri as mtri
 from matplotlib.colors import Normalize, SymLogNorm
 
+from .calculations import line_element_node_path
+
 
 def color_normalization(scale: str, linthresh: Optional[float], vmin, vmax):
     if scale not in ("linear", "symlog"):
@@ -51,6 +53,26 @@ def draw_element_mesh(ax, elements, id_to_pos, xy, *, section=False, **style):
         return []
     coordinates = np.vstack((xy, [np.nan, np.nan]))[indices]
     return ax.plot(coordinates[:, 0], coordinates[:, 1], **style)
+
+
+def draw_wall_lines(ax, line_meshes, nodes, *, axes=(0, 1)):
+    """Overlay original line-element geometry, independent of result availability."""
+    coordinates = []
+    for _, _, elements in line_meshes:
+        for element_id, node_ids, _ in elements:
+            path = line_element_node_path(node_ids)
+            if any(node not in nodes for node in path):
+                raise ValueError(f"Wall element {element_id} contains nodes missing from the mesh.")
+            points = np.asarray([[nodes[node][axis] for axis in axes] for node in path], dtype=float)
+            if not np.all(np.isfinite(points)):
+                raise ValueError(f"Wall element {element_id} has nonfinite coordinates.")
+            coordinates.extend(points)
+            coordinates.append((np.nan, np.nan))
+    if not coordinates:
+        return []
+    points = np.asarray(coordinates)
+    return ax.plot(points[:, 0], points[:, 1], color="black", linewidth=2.5,
+                   zorder=4, solid_capstyle="round")
 
 
 def draw_scalar_isolines(

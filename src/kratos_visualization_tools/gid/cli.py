@@ -135,6 +135,7 @@ def main():
 
     args.initial_show_gradient = False
     args.initial_show_mesh = False
+    args.initial_show_walls = False
     args.initial_show_isolines = True
     args.initial_colormap = None
     args.initial_show_deformation = False
@@ -229,6 +230,7 @@ def main():
             "color_linthresh": args.color_linthresh,
             "comparison_style": args.comparison_style,
             "show_mesh": args.initial_show_mesh,
+            "show_walls": args.initial_show_walls,
             "show_gradient": args.initial_show_gradient,
             "show_deformation": args.initial_show_deformation,
             "deformation_scale": args.initial_deformation_scale,
@@ -410,6 +412,7 @@ def main():
             initial_component=args.component,
             initial_show_gradient=args.initial_show_gradient,
             initial_show_mesh=args.initial_show_mesh,
+            initial_show_walls=args.initial_show_walls,
             initial_colormap=(args.colormap or args.initial_colormap) if args.gui else args.initial_colormap,
             profile_path=profile_path,
             solution_paths=solution_paths,
@@ -463,5 +466,7 @@ def main():
             profile_path=profile_path,
             color_scale=args.color_scale,
             color_linthresh=args.color_linthresh,
+            show_walls=args.initial_show_walls,
+            line_meshes=line_meshes,
             **view_options,
         )

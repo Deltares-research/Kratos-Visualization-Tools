@@ -92,6 +92,7 @@ def apply_visualization_settings(args, settings: Dict[str, object]):
         args.no_domain_edge = not bool(settings["show_domain_edge"])
     args.initial_show_gradient = bool(settings.get("show_gradient", False))
     args.initial_show_mesh = bool(settings.get("show_mesh", False))
+    args.initial_show_walls = bool(settings.get("show_walls", False))
     args.initial_colormap = settings.get("colormap")
     args.initial_show_deformation = bool(settings.get("show_deformation", False))
     args.initial_deformation_scale = float(settings.get("deformation_scale", 1.0))

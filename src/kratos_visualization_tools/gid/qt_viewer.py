@@ -335,7 +335,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
                                  lambda value: self.change("current_tensor_component", value))
         self.checks = {}
         for label, attribute in (
-            ("Mesh", "show_mesh"), ("Gradient", "show_gradient"),
+            ("Mesh", "show_mesh"), ("Show walls", "show_walls"), ("Gradient", "show_gradient"),
             ("Isolines", "show_isolines"), ("Isoline labels", "show_isoline_labels"),
             ("Profile", "show_profile"), ("Deformation", "show_deformation"),
         ):
@@ -344,6 +344,10 @@ class GidMainWindow(QtWidgets.QMainWindow):
             checkbox.toggled.connect(
                 lambda value, name=attribute: self.run_action(lambda: self.change(name, value)))
             self.checks[attribute] = checkbox
+            if attribute == "show_walls":
+                checkbox.setToolTip(
+                    "Overlay all GiD Linear meshes as bold black lines at their original coordinates, "
+                    "without opening a profile.")
             if attribute == "show_mesh":
                 self.mesh_quality = self.combo(
                     "Mesh display", ("Result field",) + QUALITY_METRICS,
@@ -567,6 +571,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             candidate.profile_wall = None
             candidate.profile_all_walls = candidate.profile_sample_soil = False
             candidate.show_gradient, candidate.show_mesh = args.initial_show_gradient, args.initial_show_mesh
+            candidate.show_walls = args.initial_show_walls
             candidate.show_isolines, candidate.show_isoline_labels = bool(args.isolines), bool(args.isoline_labels)
             candidate.show_profile = bool(args.profile)
             candidate.mesh_quality_metric = "Result field"
@@ -717,6 +722,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.profile_values_source.setEnabled(not geometric_profile)
         self.checks["show_gradient"].setEnabled(v.tri is not None and geometric_profile)
         self.checks["show_isoline_labels"].setEnabled(v.show_isolines)
+        self.checks["show_walls"].setEnabled(any(elements for _, _, elements in v.line_meshes))
         for attribute, widget in self.checks.items():
             widget.blockSignals(True)
             widget.setChecked(getattr(v, attribute))

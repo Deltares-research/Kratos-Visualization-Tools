@@ -144,6 +144,59 @@ def test_selectors_and_controls(window, app):
     app.processEvents()
 
 
+def test_show_walls_overlays_geometry_without_results_or_profile(app, options):
+    options["all_nodes"].update({101: (0.25, 0, 0), 102: (0.25, 1, 0), 103: (0.45, 0.5, 0)})
+    options["line_meshes"] = [("Wall", {101, 102, 103}, [(20, [101, 102, 103], 1)])]
+    window = GidMainWindow(**options)
+    viewer = window.viewer
+    try:
+        assert np.isnan(viewer.current_field_source_values[viewer.id_to_pos[101]])
+        assert not viewer.show_walls and not viewer.show_mesh and viewer.ax1 is None
+        toggle = window.checks["show_walls"]
+        toggle.click()
+        line, = viewer.ax0.lines
+        np.testing.assert_allclose(line.get_xydata(), [
+            [0.25, 0], [0.45, 0.5], [0.25, 1], [np.nan, np.nan],
+        ])
+        assert line.get_color() == "black" and line.get_linewidth() >= 2
+        assert line.get_zorder() > max(artist.get_zorder() for artist in viewer.ax0.collections)
+        assert not viewer.show_profile and viewer.ax1 is None
+        assert len(viewer.fig.axes) == 2  # Field and colorbar only.
+        original_geometry = line.get_xydata().copy()
+        for field in ("STRESS", "DISPLACEMENT"):
+            window.result.setCurrentText(field)
+            np.testing.assert_allclose(viewer.ax0.lines[-1].get_xydata(), original_geometry)
+            assert viewer.ax1 is None
+        window.checks["show_deformation"].click()
+        window.scale.setValue(5.0)
+        np.testing.assert_allclose(viewer.ax0.lines[-1].get_xydata(), original_geometry)
+        window.wall.setCurrentIndex(1)
+        assert viewer.show_profile
+        np.testing.assert_allclose(viewer.ax0.lines[-1].get_xydata(), original_geometry)
+        toggle.click()
+        assert not viewer.show_walls and viewer.show_profile
+        assert all(line.get_linewidth() < 2 for line in viewer.ax0.lines)
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_show_walls_uses_current_folder_mesh(window, tmp_path):
+    viewer = window.viewer
+    mesh, result = tmp_path / "other.post.msh", tmp_path / "other.post.res"
+    write_second_mesh(mesh)
+    write_second_results(result)
+    viewer.solution_paths = ((tmp_path / "model.post.msh", viewer.res_path), (mesh, result))
+    window.sync_controls()
+    window.checks["show_walls"].click()
+    assert viewer.ax0.lines
+    window.solution.setCurrentIndex(1)
+    assert viewer.show_walls and not viewer.ax0.lines
+    assert not window.checks["show_walls"].isEnabled()
+    window.solution.setCurrentIndex(0)
+    assert viewer.ax0.lines and window.checks["show_walls"].isEnabled()
+
+
 def test_custom_plot_title_replaces_entire_heading_and_can_be_cleared(window):
     viewer = window.viewer
     title = r"Combined indicator $H/\median(H)$"
@@ -1319,6 +1372,7 @@ def test_settings_popup_saves_and_loads_current_visualization(window, tmp_path, 
     window.plot_title.setText("My picture")
     window.apply_plot_title()
     window.levels.setValue(7)
+    window.checks["show_walls"].click()
     window.viewer.ax0.set_xlim(0.1, 0.9)
     window.viewer.ax0.set_ylim(0.2, 0.8)
     result_path = window.viewer.res_path
@@ -1333,6 +1387,7 @@ def test_settings_popup_saves_and_loads_current_visualization(window, tmp_path, 
         window.apply_plot_title()
         window.colormap.setCurrentText("plasma")
         window.levels.setValue(20)
+        window.checks["show_walls"].click()
         buttons["Load settings…"].click()
         return QtWidgets.QDialog.DialogCode.Accepted
 
@@ -1346,6 +1401,9 @@ def test_settings_popup_saves_and_loads_current_visualization(window, tmp_path, 
     assert window.plot_title.text() == "My picture"
     assert window.colormap.currentText() == "viridis"
     assert window.levels.value() == 7
+    assert window.viewer.show_walls and window.checks["show_walls"].isChecked()
+    assert window.viewer.ax0.lines[-1].get_linewidth() >= 2
+    assert not window.viewer.show_profile
     np.testing.assert_allclose(window.viewer.ax0.get_xlim(), [0.1, 0.9])
     np.testing.assert_allclose(window.viewer.ax0.get_ylim(), [0.2, 0.8])
     assert window.viewer.canvas.isVisible()

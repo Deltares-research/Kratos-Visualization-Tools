@@ -131,6 +131,7 @@ class GidStartWindow(QtWidgets.QMainWindow):
             "initial_component": self.defaults.get("component", "magnitude"),
             "initial_show_gradient": self.defaults.get("show_gradient", False),
             "initial_show_mesh": self.defaults.get("show_mesh", False),
+            "initial_show_walls": self.defaults.get("show_walls", False),
             "initial_colormap": colormap,
             "color_scale": self.defaults.get("color_scale", "linear"),
             "color_linthresh": self.defaults.get("color_linthresh"),

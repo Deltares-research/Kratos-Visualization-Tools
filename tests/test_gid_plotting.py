@@ -3,7 +3,7 @@ import pytest
 from matplotlib.colors import SymLogNorm
 
 import visualize_gid_results as viz
-from kratos_visualization_tools.gid.drawing import color_normalization, draw_element_mesh
+from kratos_visualization_tools.gid.drawing import color_normalization, draw_element_mesh, draw_wall_lines
 
 from conftest import (
     write_mesh,
@@ -71,6 +71,55 @@ def test_static_plot_uses_saved_view_limits(tmp_path, monkeypatch):
         xlim=(0.1, 0.9), ylim=(0.2, 0.8),
     )
     np.testing.assert_allclose(limits, [[[0.1, 0.9], [0.2, 0.8]]])
+
+
+def test_wall_overlay_keeps_quadratic_order_and_separates_meshes():
+    nodes = {
+        101: (0.25, 0, 0), 102: (0.25, 1, 0), 103: (0.45, 0.5, 0),
+        201: (0.75, 0, 0), 202: (0.75, 1, 0),
+    }
+    meshes = [
+        ("Left", {101, 102, 103}, [(20, [101, 102, 103], 1)]),
+        ("Right", {201, 202}, [(30, [201, 202], 1)]),
+    ]
+    fig, axis = viz.plt.subplots()
+    try:
+        line, = draw_wall_lines(axis, meshes, nodes)
+        np.testing.assert_allclose(line.get_xydata(), [
+            [0.25, 0], [0.45, 0.5], [0.25, 1], [np.nan, np.nan],
+            [0.75, 0], [0.75, 1], [np.nan, np.nan],
+        ])
+        assert line.get_color() == "black"
+        assert line.get_linewidth() >= 2
+        assert line.get_zorder() > 2
+        with pytest.raises(ValueError, match="missing from the mesh"):
+            draw_wall_lines(axis, meshes, {101: nodes[101]})
+    finally:
+        viz.plt.close(fig)
+
+
+def test_static_wall_overlay_is_included_in_saved_image(tmp_path, monkeypatch):
+    from matplotlib.figure import Figure
+
+    mesh = tmp_path / "model.post.msh"
+    write_mesh(mesh)
+    nodes, triangles, _, lines, _ = viz.parse_post_msh(mesh)
+    original = Figure.savefig
+    captured = []
+
+    def savefig(figure, *args, **kwargs):
+        captured.append(figure.axes[0].lines[-1].get_xydata())
+        return original(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", savefig)
+    out = tmp_path / "walls.png"
+    viz.render_plot_static(
+        nodes, triangles, {1: np.array([1.]), 2: np.array([2.]), 3: np.array([3.])},
+        "PRESSURE", 1, "Scalar", "magnitude", "trace", set(), out, None,
+        show_walls=True, line_meshes=lines,
+    )
+    assert out.is_file()
+    np.testing.assert_allclose(captured[0], [[0, 0], [0, 1], [np.nan, np.nan]])
 
 
 def test_legacy_class_patch_reaches_all_rendering_imports(monkeypatch):

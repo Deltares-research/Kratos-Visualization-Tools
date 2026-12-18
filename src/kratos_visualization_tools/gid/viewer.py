@@ -20,7 +20,7 @@ from .exports import build_output_path, build_result_export_path
 from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
 from .mesh_quality import element_quality, tetrahedron_quality
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
-from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines
+from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines, draw_wall_lines
 from .results import load_result_values, pick_step
 from .sections import SectionNodes, tetrahedral_section
 from .config import parse_axis_limits
@@ -64,6 +64,7 @@ class InteractiveViewer:
         plot_title: str = "",
         xlim: Optional[Tuple[float, float]] = None,
         ylim: Optional[Tuple[float, float]] = None,
+        initial_show_walls: bool = False,
     ):
         xlim = parse_axis_limits(xlim, "xlim")
         ylim = parse_axis_limits(ylim, "ylim")
@@ -107,6 +108,7 @@ class InteractiveViewer:
         self.profile_path = tuple(profile_path) if profile_path else None
         self.x_tol = float(x_tol)
         self.show_mesh = initial_show_mesh
+        self.show_walls = initial_show_walls
         self.mesh_quality_metric = "Result field"
         self.show_quality_mesh_lines = True
         self._quality_cache_mesh = None
@@ -975,6 +977,8 @@ class InteractiveViewer:
         else:
             self._render_field_plot(scalar, ux, uy, plot_xy, result_type, active_point_mask, is_vector)
         self._render_profile_panel(scalar, result_type, values, plot_xy, active_point_mask, is_vector)
+        if self.show_walls:
+            draw_wall_lines(self.ax0, self.line_meshes, self.all_nodes, axes=self._plot_axes())
         self._finalize_plot_layout(step)
         if quality_visible and not self.plot_title:
             suffix = " (original tetrahedra)" if isinstance(self.all_nodes, SectionNodes) else ""
@@ -1655,6 +1659,7 @@ class InteractiveViewer:
             "show_deformation": self.show_deformation,
             "deformation_scale": self.deformation_scale,
             "show_mesh": self.show_mesh,
+            "show_walls": self.show_walls,
             "show_isolines": self.show_isolines,
             "show_isoline_labels": self.show_isoline_labels,
             "contour_levels": self.contour_levels,

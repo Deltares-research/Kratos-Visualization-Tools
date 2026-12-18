@@ -390,6 +390,12 @@ def build_scalar_field_from_values(
     return scalar
 
 
+def line_element_node_path(node_ids: Sequence[int]) -> Sequence[int]:
+    if len(node_ids) not in (2, 3):
+        raise ValueError("Wall geometry supports two- and three-node line elements.")
+    return node_ids if len(node_ids) == 2 else [node_ids[0], node_ids[2], node_ids[1]]
+
+
 def ordered_line_components(
     elements: Sequence[Tuple[int, List[int], int]],
     nodes: Dict[int, Tuple[float, float, float]],
@@ -427,9 +433,7 @@ def ordered_line_nodes(
     """Order a single open line mesh by node connectivity, including midside nodes."""
     adjacency: Dict[int, Set[int]] = defaultdict(set)
     for _, node_ids, _ in elements:
-        if len(node_ids) not in (2, 3):
-            raise ValueError("Wall profiles support two- and three-node line elements.")
-        path = node_ids if len(node_ids) == 2 else [node_ids[0], node_ids[2], node_ids[1]]
+        path = line_element_node_path(node_ids)
         for first, second in zip(path, path[1:]):
             if first not in nodes or second not in nodes:
                 raise ValueError("The selected wall contains nodes missing from the mesh.")

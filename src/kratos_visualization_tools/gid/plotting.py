@@ -9,7 +9,7 @@ import numpy as np
 import matplotlib.tri as mtri
 from .calculations import build_node_arrays, build_scalar_field_from_values, field_scalar_value, finite_result_triangulation, sample_profile_path_from_triangulation, triangulation_from_connectivity, vector_component
 from .comparison import ComparisonViewer
-from .drawing import color_normalization, draw_scalar_isolines, draw_triangulation_boundary
+from .drawing import color_normalization, draw_scalar_isolines, draw_triangulation_boundary, draw_wall_lines
 from .models import ActiveSubmodelPart, ResultHeader, SolutionData
 from .viewer import InteractiveViewer
 from .sections import SectionNodes
@@ -43,6 +43,8 @@ def render_plot_static(
     color_linthresh: Optional[float] = None,
     xlim: Optional[Tuple[float, float]] = None,
     ylim: Optional[Tuple[float, float]] = None,
+    show_walls: bool = False,
+    line_meshes: Sequence[Tuple[str, set, list]] = (),
 ):
     """Static plot saved to file (non-interactive)."""
     xlim = parse_axis_limits(xlim, "xlim")
@@ -177,6 +179,9 @@ def render_plot_static(
         ax1.text(0.5, 0.5, "No profile nodes with selected result values", ha="center", va="center")
         ax1.set_axis_off()
 
+    if show_walls:
+        draw_wall_lines(ax0, line_meshes, all_nodes)
+
     ax0.set_aspect("equal", adjustable="box")
     ax0.set_xlabel("x")
     ax0.set_ylabel("y")
@@ -227,6 +232,7 @@ def render_plot_interactive(
     plot_title: str = "",
     xlim: Optional[Tuple[float, float]] = None,
     ylim: Optional[Tuple[float, float]] = None,
+    initial_show_walls: bool = False,
 ):
     """Launch interactive viewer."""
     viewer = InteractiveViewer(
@@ -251,6 +257,7 @@ def render_plot_interactive(
         initial_component=initial_component,
         initial_show_gradient=initial_show_gradient,
         initial_show_mesh=initial_show_mesh,
+        initial_show_walls=initial_show_walls,
         initial_colormap=initial_colormap,
         profile_path=profile_path,
         solution_paths=solution_paths,

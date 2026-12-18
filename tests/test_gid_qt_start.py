@@ -117,7 +117,7 @@ def test_cli_opens_chooser_without_solution(monkeypatch, app):
         "isoline_labels": False, "contour_levels": 12,
         "colormap": None, "color_scale": "linear", "color_linthresh": None,
         "comparison_style": "background+isolines",
-        "show_mesh": False, "show_gradient": False,
+        "show_mesh": False, "show_walls": False, "show_gradient": False,
         "show_deformation": False, "deformation_scale": 1.0,
     }]
 
@@ -129,6 +129,7 @@ def test_single_file_picker_launches_viewer(tmp_path, start_window, monkeypatch)
     write_mesh(mesh)
     write_results(result)
     start_window.defaults["plot_title"] = "Combined indicator"
+    start_window.defaults["show_walls"] = True
     start_window.defaults["xlim"] = (0.1, 0.9)
     start_window.defaults["ylim"] = (0.2, 0.8)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
@@ -139,6 +140,7 @@ def test_single_file_picker_launches_viewer(tmp_path, start_window, monkeypatch)
     assert calls[0]["res_path"] == result
     assert calls[0]["initial_result"] == "DISPLACEMENT"
     assert calls[0]["plot_title"] == "Combined indicator"
+    assert calls[0]["initial_show_walls"]
     assert calls[0]["xlim"] == (0.1, 0.9)
     assert calls[0]["ylim"] == (0.2, 0.8)
 

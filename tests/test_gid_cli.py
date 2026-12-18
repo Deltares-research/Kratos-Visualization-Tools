@@ -167,6 +167,8 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
                 "color_scale": "symlog",
                 "color_linthresh": 0.05,
                 "plot_title": "Combined indicator",
+                "xlim": [1.0, 3.0],
+                "ylim": [-2.0, 4.0],
             }
         ),
         encoding="utf-8",
@@ -195,7 +197,30 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
     assert captured["color_scale"] == "symlog"
     assert captured["color_linthresh"] == 0.05
     assert captured["plot_title"] == "Combined indicator"
+    assert captured["xlim"] == (1.0, 3.0)
+    assert captured["ylim"] == (-2.0, 4.0)
     assert captured["show_profile"]
+
+
+@pytest.mark.parametrize("limits", [
+    [], [1], [1, 1], [0, float("inf")], [0, float("nan")], ["0", 1], [False, 1], "0,1",
+])
+def test_settings_reject_invalid_axis_limits(limits):
+    from argparse import Namespace
+    from kratos_visualization_tools.gid.config import apply_visualization_settings
+
+    with pytest.raises(ValueError, match="xlim.*two distinct finite numbers"):
+        apply_visualization_settings(Namespace(), {"xlim": limits})
+
+
+def test_settings_accept_inverted_axis_limits():
+    from argparse import Namespace
+    from kratos_visualization_tools.gid.config import apply_visualization_settings
+
+    args = Namespace()
+    apply_visualization_settings(args, {"xlim": [3, 1], "ylim": [2, -2]})
+    assert args.xlim == (3.0, 1.0)
+    assert args.ylim == (2.0, -2.0)
 
 
 def test_main_loads_comparison_visualization_settings(tmp_path, monkeypatch):

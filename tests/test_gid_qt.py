@@ -167,6 +167,35 @@ def test_custom_plot_title_replaces_entire_heading_and_can_be_cleared(window):
     assert viewer.ax0.get_title() == "DISPLACEMENT @ step 2"
 
 
+def test_saved_settings_reuse_zoom_for_another_case(window, app, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid import cli
+
+    window.step.setCurrentText("1")
+    window.viewer.ax0.set_xlim(0.1, 0.9)
+    window.viewer.ax0.set_ylim(0.2, 0.8)
+    settings_path = window.viewer.save_current_settings(tmp_path / "view.json")
+    settings = json.loads(settings_path.read_text())
+    assert settings["xlim"] == [0.1, 0.9]
+    assert settings["ylim"] == [0.2, 0.8]
+    mesh, result = tmp_path / "other.post.msh", tmp_path / "other.post.res"
+    write_second_mesh(mesh)
+    write_second_results(result)
+    monkeypatch.setattr(sys, "argv", ["gid", str(mesh), "--gui", "--settings", str(settings_path)])
+    cli.main()
+    restored = app._gid_windows[-1]
+    try:
+        assert restored.viewer.res_path == result
+        assert restored.viewer.node_ids == [101, 102, 103]
+        np.testing.assert_allclose(restored.viewer.ax0.get_xlim(), [0.1, 0.9])
+        np.testing.assert_allclose(restored.viewer.ax0.get_ylim(), [0.2, 0.8])
+        restored.result.setCurrentText("DISPLACEMENT")
+        np.testing.assert_allclose(restored.viewer.ax0.get_xlim(), [0.1, 0.9])
+        np.testing.assert_allclose(restored.viewer.ax0.get_ylim(), [0.2, 0.8])
+    finally:
+        restored.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
 def test_mesh_display_selector_switches_quality_and_back(window):
     assert not window.mesh_quality.isEnabled()
     quality_lines = window.checks["show_quality_mesh_lines"]
@@ -1274,6 +1303,151 @@ def test_plotter_process_is_isolated_and_launch_errors_are_visible(window, tmp_p
     assert "Could not run plotter" in messages[0]
     assert window._plotter_processes == []
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_settings_popup_saves_and_loads_current_visualization(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import SettingsDialog
+
+    labels = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    assert "Settings…" in labels and "Save settings…" not in labels
+    settings_path = tmp_path / "view.json"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(settings_path), ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(settings_path), ""))
+    window.define_calculated_field("Derived pressure", "abs(PRESSURE)")
+    window.plot_title.setText("My picture")
+    window.apply_plot_title()
+    window.levels.setValue(7)
+    window.viewer.ax0.set_xlim(0.1, 0.9)
+    window.viewer.ax0.set_ylim(0.2, 0.8)
+    result_path = window.viewer.res_path
+    original_results = result_path.read_bytes()
+
+    def use_popup(dialog):
+        buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
+        buttons["Save settings…"].click()
+        assert settings_path.is_file()
+        window.result.setCurrentText("DISPLACEMENT")
+        window.plot_title.setText("Changed picture")
+        window.apply_plot_title()
+        window.colormap.setCurrentText("plasma")
+        window.levels.setValue(20)
+        buttons["Load settings…"].click()
+        return QtWidgets.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(SettingsDialog, "exec", use_popup)
+    labels["Settings…"].click()
+    assert window.viewer.res_path == result_path
+    assert window.viewer.current_result == "Derived pressure"
+    assert window.result.currentText() == "Derived pressure"
+    assert window.viewer.calculated_fields == {"Derived pressure": "abs(PRESSURE)"}
+    assert window.viewer.ax0.get_title() == "My picture"
+    assert window.plot_title.text() == "My picture"
+    assert window.colormap.currentText() == "viridis"
+    assert window.levels.value() == 7
+    np.testing.assert_allclose(window.viewer.ax0.get_xlim(), [0.1, 0.9])
+    np.testing.assert_allclose(window.viewer.ax0.get_ylim(), [0.2, 0.8])
+    assert window.viewer.canvas.isVisible()
+    assert window.toolbar.canvas is window.viewer.canvas
+    assert window.statusBar().currentMessage().startswith("Loaded settings:")
+    assert result_path.read_bytes() == original_results
+
+
+def test_load_settings_reuses_view_without_switching_case(window, app, options, tmp_path, monkeypatch):
+    window.step.setCurrentText("1")
+    window.viewer.ax0.set_xlim(0.1, 0.9)
+    window.viewer.ax0.set_ylim(0.2, 0.8)
+    settings_path = window.viewer.save_current_settings(tmp_path / "view.json")
+    mesh, result = tmp_path / "other.post.msh", tmp_path / "other.post.res"
+    write_second_mesh(mesh)
+    write_second_results(result)
+    nodes, triangles, elements, lines, _ = parse_post_msh(mesh)
+    other = GidMainWindow(**{
+        **options, "headers": scan_result_headers(result), "res_path": result,
+        "all_nodes": nodes, "triangles": triangles, "surface_elements": elements,
+        "line_meshes": lines, "profile_nodes": set(),
+    })
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(settings_path), ""))
+    try:
+        other.load_settings()
+        assert other.viewer.res_path == result
+        assert other.viewer.node_ids == [101, 102, 103]
+        np.testing.assert_allclose(other.viewer.ax0.get_xlim(), [0.1, 0.9])
+        np.testing.assert_allclose(other.viewer.ax0.get_ylim(), [0.2, 0.8])
+        assert other.statusBar().currentMessage().startswith("Loaded settings:")
+    finally:
+        other.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("contents, error", [
+    ("{", "Invalid settings JSON"),
+    (json.dumps({"mode": "comparison"}), "single-solution"),
+    (json.dumps({"mode": "single", "result": "ABSENT"}), "ABSENT"),
+    (json.dumps({"mode": "single", "result": "PRESSURE", "step": "999"}), "999"),
+    (json.dumps({"mode": "single", "xlim": [1, 1]}), "xlim"),
+    (json.dumps({"mode": "single", "deformation_scale": {}}), "Could not load settings"),
+    (json.dumps({"mode": "single", "result": "Broken",
+                 "calculated_fields": {"Broken": "PRESSURE/0"}}), "Division by zero"),
+])
+def test_load_settings_errors_leave_current_view_untouched(window, tmp_path, monkeypatch, contents, error):
+    path = tmp_path / "bad.json"
+    path.write_text(contents)
+    viewer, axes, canvas = window.viewer, window.viewer.ax0, window.viewer.canvas
+    axes.set_xlim(0.1, 0.9)
+    axes.set_ylim(0.2, 0.8)
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(path), ""))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    window.load_settings()
+    assert len(warnings) == 1 and error in warnings[0]
+    assert window.viewer is viewer and viewer.ax0 is axes and viewer.canvas is canvas
+    assert viewer.current_result == "PRESSURE"
+    assert axes.get_title() == "PRESSURE @ step 2"
+    np.testing.assert_allclose(axes.get_xlim(), [0.1, 0.9])
+    np.testing.assert_allclose(axes.get_ylim(), [0.2, 0.8])
+    assert canvas.isVisible()
+    assert window.statusBar().currentMessage().startswith("Could not load settings:")
+
+
+def test_load_settings_render_failure_keeps_original_figure(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import QtInteractiveViewer
+
+    path = window.viewer.save_current_settings(tmp_path / "settings.json")
+    viewer, figure = window.viewer, window.viewer.fig
+    original = QtInteractiveViewer.update_plot
+
+    def fail_after_render(candidate):
+        original(candidate)
+        if candidate is not viewer:
+            raise RuntimeError("Cannot render these settings")
+
+    monkeypatch.setattr(QtInteractiveViewer, "update_plot", fail_after_render)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    window.load_settings()
+    assert len(warnings) == 1 and "Cannot render" in warnings[0]
+    assert window.viewer is viewer and viewer.fig is figure
+    assert viewer.ax0 in figure.axes
+    assert viewer.canvas.isVisible()
+    assert window.toolbar.canvas is viewer.canvas
+
+
+def test_load_settings_cancel_keeps_view_and_playback(window, monkeypatch):
+    viewer = window.viewer
+    message = window.statusBar().currentMessage()
+    window.timer.start()
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: ("", ""))
+    window.load_settings()
+    assert window.viewer is viewer
+    assert window.timer.isActive()
+    assert window.statusBar().currentMessage() == message
 
 
 def test_profile_gradient_and_files(window, tmp_path, monkeypatch):

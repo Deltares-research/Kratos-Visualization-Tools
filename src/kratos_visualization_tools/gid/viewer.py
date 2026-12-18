@@ -23,6 +23,7 @@ from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_res
 from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines
 from .results import load_result_values, pick_step
 from .sections import SectionNodes, tetrahedral_section
+from .config import parse_axis_limits
 
 
 class InteractiveViewer:
@@ -61,7 +62,11 @@ class InteractiveViewer:
         color_scale: str = "linear",
         color_linthresh: Optional[float] = None,
         plot_title: str = "",
+        xlim: Optional[Tuple[float, float]] = None,
+        ylim: Optional[Tuple[float, float]] = None,
     ):
+        xlim = parse_axis_limits(xlim, "xlim")
+        ylim = parse_axis_limits(ylim, "ylim")
         if not isinstance(plot_title, str):
             raise ValueError("Plot title must be text.")
         self.plot_title = plot_title.strip()
@@ -128,6 +133,10 @@ class InteractiveViewer:
         self.contour_levels = int(contour_levels)
 
         self._reset_view_bounds()
+        if xlim is not None:
+            self.view_xlim = xlim
+        if ylim is not None:
+            self.view_ylim = ylim
         self._pan_active = False
         self._pan_start_data: Optional[Tuple[float, float]] = None
         self._pan_start_xlim: Optional[Tuple[float, float]] = None
@@ -388,6 +397,10 @@ class InteractiveViewer:
             raise ValueError(
                 f"Calculated field '{self.current_result}' is unavailable in {res_path.name}: "
                 "its inputs have no common steps in this stage.")
+        if redraw and self.fig is not None:
+            self._store_current_view()
+        previous_axes = self._plot_axes()
+        previous_limits = self.view_xlim, self.view_ylim
         self.solution_index = solution_index
         self.headers = headers
         self.res_path = res_path
@@ -406,6 +419,8 @@ class InteractiveViewer:
         )
         self.tri = triangulation_from_connectivity(triangles, self.id_to_pos, self.xy)
         self._reset_view_bounds()
+        if self._plot_axes() == previous_axes:
+            self.view_xlim, self.view_ylim = previous_limits
         self.result_names = sorted(set(h.name for h in headers))
         if self.current_result not in self.result_names:
             self.result_idx = 0
@@ -1623,6 +1638,7 @@ class InteractiveViewer:
         return out_path
 
     def save_current_settings(self, out_path: Optional[Path] = None) -> Path:
+        self._store_current_view()
         if out_path is None:
             out_path = Path(f"{self.current_result}_settings.json")
         settings = {
@@ -1641,6 +1657,7 @@ class InteractiveViewer:
             "show_mesh": self.show_mesh,
             "show_isolines": self.show_isolines,
             "show_isoline_labels": self.show_isoline_labels,
+            "contour_levels": self.contour_levels,
             "show_profile": self.show_profile,
             "colormap": self.current_colormap,
             "color_scale": self.color_scale,
@@ -1648,6 +1665,8 @@ class InteractiveViewer:
             "active_submodelpart": self.active_filter.name if self.active_filter else None,
             "calculated_fields": self.calculated_fields,
             "plot_title": self.plot_title,
+            "xlim": list(self.view_xlim),
+            "ylim": list(self.view_ylim),
         }
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")

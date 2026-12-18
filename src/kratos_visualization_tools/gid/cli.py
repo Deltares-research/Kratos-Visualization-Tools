@@ -141,6 +141,8 @@ def main():
     args.initial_deformation_scale = 1.0
     args.calculated_fields = {}
     args.plot_title = ""
+    args.xlim = None
+    args.ylim = None
     solution_paths = None
     if args.settings:
         settings_path = Path(args.settings).expanduser().resolve()
@@ -199,6 +201,8 @@ def main():
         args.name = str(solution_paths[0][0])
 
     profile_path = parse_profile_path(args.profile_path)
+    view_options = {name: getattr(args, name) for name in ("xlim", "ylim")
+                    if getattr(args, name) is not None}
 
     if not args.name and args.gui:
         try:
@@ -230,6 +234,7 @@ def main():
             "deformation_scale": args.initial_deformation_scale,
             **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
             **({"plot_title": args.plot_title} if args.plot_title else {}),
+            **view_options,
         })
 
     if not args.name:
@@ -414,6 +419,7 @@ def main():
             color_linthresh=args.color_linthresh,
             **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
             **({"plot_title": args.plot_title} if args.plot_title else {}),
+            **view_options,
         )
     else:
         # Static mode: load single result and save to file
@@ -457,4 +463,5 @@ def main():
             profile_path=profile_path,
             color_scale=args.color_scale,
             color_linthresh=args.color_linthresh,
+            **view_options,
         )

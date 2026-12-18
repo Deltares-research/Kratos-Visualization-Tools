@@ -13,6 +13,7 @@ from .drawing import color_normalization, draw_scalar_isolines, draw_triangulati
 from .models import ActiveSubmodelPart, ResultHeader, SolutionData
 from .viewer import InteractiveViewer
 from .sections import SectionNodes
+from .config import parse_axis_limits
 
 
 # The script uses S for direct picture export and L for isoline controls; avoid
@@ -40,8 +41,12 @@ def render_plot_static(
     profile_path: Optional[Sequence[Tuple[float, float]]] = None,
     color_scale: str = "linear",
     color_linthresh: Optional[float] = None,
+    xlim: Optional[Tuple[float, float]] = None,
+    ylim: Optional[Tuple[float, float]] = None,
 ):
     """Static plot saved to file (non-interactive)."""
+    xlim = parse_axis_limits(xlim, "xlim")
+    ylim = parse_axis_limits(ylim, "ylim")
     node_ids, id_to_pos, pts = build_node_arrays(all_nodes)
     xy = pts[:, :2]
 
@@ -177,6 +182,10 @@ def render_plot_static(
     ax0.set_ylabel("y")
     section_label = f", z={all_nodes.z:g}" if isinstance(all_nodes, SectionNodes) else ""
     ax0.set_title(f"{result_name} at step {step}{section_label}")
+    if xlim is not None:
+        ax0.set_xlim(xlim)
+    if ylim is not None:
+        ax0.set_ylim(ylim)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=180)
@@ -216,6 +225,8 @@ def render_plot_interactive(
     color_scale: str = "linear",
     color_linthresh: Optional[float] = None,
     plot_title: str = "",
+    xlim: Optional[Tuple[float, float]] = None,
+    ylim: Optional[Tuple[float, float]] = None,
 ):
     """Launch interactive viewer."""
     viewer = InteractiveViewer(
@@ -250,6 +261,8 @@ def render_plot_interactive(
         color_scale=color_scale,
         color_linthresh=color_linthresh,
         plot_title=plot_title,
+        xlim=xlim,
+        ylim=ylim,
     )
     plt.show()
 

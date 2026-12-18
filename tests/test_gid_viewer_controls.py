@@ -310,6 +310,14 @@ def test_interactive_viewer_switches_folder_solutions(tmp_path):
             assert viewer.ax0.get_xlim() == (0.0, 2.0)
             viewer.on_key(SimpleNamespace(key="P"))
             assert viewer.ax0.get_xlim() == (0.0, 2.0)
+        viewer.ax0.set_xlim(0.1, 0.9)
+        viewer.ax0.set_ylim(0.2, 0.8)
+        viewer._switch_solution(1)
+        np.testing.assert_allclose(viewer.ax0.get_xlim(), [0.1, 0.9])
+        np.testing.assert_allclose(viewer.ax0.get_ylim(), [0.2, 0.8])
+        viewer._switch_solution(-1)
+        np.testing.assert_allclose(viewer.ax0.get_xlim(), [0.1, 0.9])
+        np.testing.assert_allclose(viewer.ax0.get_ylim(), [0.2, 0.8])
     finally:
         close_viewer_figures(viewer)
 

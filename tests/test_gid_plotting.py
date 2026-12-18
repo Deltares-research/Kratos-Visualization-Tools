@@ -51,6 +51,28 @@ def test_static_symmetric_log_uses_requested_threshold(tmp_path, monkeypatch):
     np.testing.assert_allclose(norms[0]([-100.0, 0.0, 100.0]), [0.0, 0.5, 1.0])
 
 
+def test_static_plot_uses_saved_view_limits(tmp_path, monkeypatch):
+    from matplotlib.figure import Figure
+
+    mesh = tmp_path / "model.post.msh"
+    write_mesh(mesh)
+    nodes, triangles, _, _, _ = viz.parse_post_msh(mesh)
+    limits = []
+    original = Figure.savefig
+
+    def savefig(figure, *args, **kwargs):
+        limits.append((figure.axes[0].get_xlim(), figure.axes[0].get_ylim()))
+        return original(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", savefig)
+    viz.render_plot_static(
+        nodes, triangles, {1: np.array([1.]), 2: np.array([2.]), 3: np.array([3.])},
+        "PRESSURE", 1, "Scalar", "magnitude", "trace", set(), tmp_path / "view.png", None,
+        xlim=(0.1, 0.9), ylim=(0.2, 0.8),
+    )
+    np.testing.assert_allclose(limits, [[[0.1, 0.9], [0.2, 0.8]]])
+
+
 def test_legacy_class_patch_reaches_all_rendering_imports(monkeypatch):
     from kratos_visualization_tools.gid import cli, comparison, plotting
 

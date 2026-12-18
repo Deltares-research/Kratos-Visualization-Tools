@@ -142,6 +142,7 @@ class GidStartWindow(QtWidgets.QMainWindow):
                if self.defaults.get("calculated_fields") else {}),
             **({"plot_title": self.defaults["plot_title"]}
                if self.defaults.get("plot_title") else {}),
+            **{name: self.defaults[name] for name in ("xlim", "ylim") if name in self.defaults},
         }
         return render_plot_gui(**renderer_options)
 

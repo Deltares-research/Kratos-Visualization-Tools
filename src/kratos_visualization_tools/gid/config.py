@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -28,6 +29,23 @@ def parse_profile_path(value) -> Optional[List[Tuple[float, float]]]:
     if len(points) < 2:
         raise ValueError("Profile path must contain at least two x,y points.")
     return points
+
+
+def parse_axis_limits(value, name: str) -> Optional[Tuple[float, float]]:
+    if value is None:
+        return None
+    message = f"{name} must contain two distinct finite numbers."
+    if (not isinstance(value, (list, tuple)) or len(value) != 2 or
+            any(isinstance(number, bool) or not isinstance(number, (int, float))
+                for number in value)):
+        raise ValueError(message)
+    try:
+        lower, upper = float(value[0]), float(value[1])
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not math.isfinite(lower) or not math.isfinite(upper) or lower == upper:
+        raise ValueError(message)
+    return lower, upper
 
 
 def load_visualization_settings(settings_path: Path) -> Dict[str, object]:
@@ -61,6 +79,7 @@ def apply_visualization_settings(args, settings: Dict[str, object]):
         ("colormap", "colormap"),
         ("color_scale", "color_scale"),
         ("color_linthresh", "color_linthresh"),
+        ("contour_levels", "contour_levels"),
         ("comparison_style", "style"),
         ("vmin", "vmin"),
         ("vmax", "vmax"),
@@ -79,6 +98,8 @@ def apply_visualization_settings(args, settings: Dict[str, object]):
     args.plot_title = settings.get("plot_title", "")
     if not isinstance(args.plot_title, str):
         raise ValueError("Plot title must be text.")
+    args.xlim = parse_axis_limits(settings.get("xlim"), "xlim")
+    args.ylim = parse_axis_limits(settings.get("ylim"), "ylim")
     definitions = settings.get("calculated_fields", {})
     if not isinstance(definitions, dict) or not all(
             isinstance(name, str) and isinstance(formula, str)

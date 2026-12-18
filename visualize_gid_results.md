@@ -80,6 +80,34 @@ to restore the automatic result/step or mesh-quality title. Titles are treated
 as literal text, included in saved images, and preserved by **Save settings…**.
 They do not change result names or source files.
 
+Open **Settings…** in the single/folder viewer for **Save settings…**,
+**Load settings…** and **Close**. Loading applies the saved visualization to
+the current case without reopening it or switching mesh/result files. It restores
+the selected field/step, calculated fields, title, colors, isoline count,
+profile/deformation options and view limits. Incompatible fields, steps or
+settings are reported; a failed load leaves the current picture unchanged.
+Comparison settings cannot be loaded into this single-view popup. The current
+section is retained; a saved active-submodelpart filter must already be active
+in the current case. Successful loading stops playback.
+
+**Save settings…** also records the main picture's current X/Y axis limits,
+including toolbar zoom, pan and **Customize** edits. Reuse those settings with
+another case to get exactly the same coordinate window:
+
+```powershell
+python visualize_gid_results.py "C:\path\to\other_case.post.msh" --gui --settings "C:\path\to\view_settings.json"
+```
+
+Alternatively, open another case and use **Settings… → Load settings…**.
+Omit the case path to choose a new case in the start window, or use `--folder`
+to browse a different results folder. The explicit new case is used; single-view
+settings do not bind the view to the original results file. The selected field
+and requested step must also exist in the new case. Zoom is retained when
+switching folder stages with the same displayed axes. Section-axis changes
+reset the view. Old settings without `xlim`/`ylim` retain automatic bounds;
+remove those entries to restore automatic bounds in a saved file.
+Use the same window size and profile-panel visibility for matching picture sizes.
+
 The window title keeps only the filename. **Model summary** opens a selectable,
 read-only report with full mesh/result paths, node and element counts, available
 result fields, locations, and the time-step count/range. Counts describe the

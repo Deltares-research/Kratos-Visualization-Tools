@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import math
 import sys
+from copy import copy
 from pathlib import Path
+from types import SimpleNamespace
 from typing import List, Optional, Tuple
 
 from PySide6 import QtCore, QtWidgets
@@ -17,7 +19,7 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 
-from .config import parse_profile_path
+from .config import apply_visualization_settings, load_visualization_settings, parse_profile_path
 from .drawing import color_normalization
 from .models import TENSOR_COMPONENTS, VECTOR_COMPONENTS
 from .mesh_quality import QUALITY_METRICS
@@ -296,7 +298,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.form.setSpacing(4)
         scroll.setWidget(sidebar)
         layout.addWidget(scroll)
-        plot = QtWidgets.QVBoxLayout()
+        self.plot_layout = plot = QtWidgets.QVBoxLayout()
         self.toolbar = NavigationToolbar2QT(self.viewer.canvas, self)
         plot.addWidget(self.toolbar)
         plot.addWidget(self.viewer.canvas)
@@ -391,7 +393,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.slider.valueChanged.connect(
             lambda index: self.run_action(lambda: self.select_step(self.step.itemText(index))))
         self.button("Save image…", lambda: self.save_file("image"))
-        self.button("Save settings…", lambda: self.save_file("settings"))
+        self.button("Settings…", self.open_settings)
         self.profile_export = self.button("Profile CSV…", lambda: self.save_file("profile"))
         self.gradient_export = self.button("Gradient CSV…", lambda: self.save_file("gradient"))
         self.plotter_button = self.button("Open in plotter", self.open_profile_plotter)
@@ -489,6 +491,134 @@ class GidMainWindow(QtWidgets.QMainWindow):
     def open_calculated_field(self):
         dialog = CalculatedFieldDialog(self)
         dialog.exec()
+
+    def open_settings(self):
+        dialog = SettingsDialog(self)
+        dialog.exec()
+
+    def load_settings(self):
+        filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Load visualization settings", "", "Settings (*.json)")
+        if not filename:
+            return
+        current = self.viewer
+        candidate = copy(current)
+        candidate.fig = candidate.ax0 = candidate.ax1 = None
+        candidate.colorbars = []
+        candidate._click_markers = []
+        candidate._profile_layout = None
+        candidate.result_cache = {}
+        candidate.animation_scale = None
+        candidate.animation_frames = []
+        candidate._quality_cache = {}
+        candidate._quality_cache_mesh = None
+        try:
+            settings = load_visualization_settings(Path(filename))
+            if settings["mode"] != "single":
+                raise ValueError("Choose single-solution settings for the current case.")
+            args = SimpleNamespace(
+                result=current.current_result, step="latest",
+                location=None, component=current.current_component,
+                tensor_component=current.current_tensor_component, profile_x=current.profile_x,
+                profile_path=None, x_tol=current.x_tol, active=None,
+                isolines=current.show_isolines, isoline_labels=current.show_isoline_labels,
+                profile=current.show_profile, colormap=current.current_colormap,
+                color_scale=current.color_scale, color_linthresh=current.color_linthresh,
+                contour_levels=current.contour_levels,
+            )
+            apply_visualization_settings(args, settings)
+            candidate.calculated_fields = args.calculated_fields
+            candidate.headers = candidate._calculated_headers(
+                [header for header in current.headers if header.header_line >= 0])
+            candidate.result_names = sorted({header.name for header in candidate.headers})
+            if args.result not in candidate.result_names:
+                raise ValueError(f"Result '{args.result}' is unavailable in {current.res_path.name}.")
+            candidate.current_result = args.result
+            candidate.result_idx = candidate.result_names.index(args.result)
+            candidate.current_step_str = str(args.step)
+            candidate.current_location = args.location
+            candidate.get_current_step()
+            if args.component not in VECTOR_COMPONENTS or args.tensor_component not in TENSOR_COMPONENTS:
+                raise ValueError("The settings contain an unsupported vector or tensor component.")
+            candidate.current_component = args.component
+            candidate.current_tensor_component = args.tensor_component
+            if args.colormap not in candidate.colormaps:
+                raise ValueError(f"Unsupported colormap '{args.colormap}'.")
+            candidate.current_colormap = args.colormap
+            candidate.colormap_idx = candidate.colormaps.index(args.colormap)
+            color_normalization(args.color_scale, args.color_linthresh, 0.0, 1.0)
+            candidate.color_scale = args.color_scale
+            candidate.color_linthresh = args.color_linthresh
+            candidate.deformation_scale = args.initial_deformation_scale
+            if not math.isfinite(candidate.deformation_scale) or candidate.deformation_scale <= 0:
+                raise ValueError("Deformation magnification must be a positive finite number.")
+            candidate.show_deformation = (
+                args.initial_show_deformation and candidate._is_displacement_result())
+            candidate.profile_x, candidate.x_tol = float(args.profile_x), float(args.x_tol)
+            path = parse_profile_path(args.profile_path)
+            if (not math.isfinite(candidate.profile_x) or not math.isfinite(candidate.x_tol)
+                    or candidate.x_tol < 0
+                    or (path and any(not math.isfinite(c) for point in path for c in point))):
+                raise ValueError("Profile coordinates and tolerance must be finite; tolerance cannot be negative.")
+            candidate.profile_path = tuple(path) if path else None
+            candidate.profile_nodes = detect_profile_nodes(
+                candidate._profile_section_nodes(), candidate.line_meshes,
+                candidate.profile_x, candidate.x_tol)
+            candidate.profile_wall = None
+            candidate.profile_all_walls = candidate.profile_sample_soil = False
+            candidate.show_gradient, candidate.show_mesh = args.initial_show_gradient, args.initial_show_mesh
+            candidate.show_isolines, candidate.show_isoline_labels = bool(args.isolines), bool(args.isoline_labels)
+            candidate.show_profile = bool(args.profile)
+            candidate.mesh_quality_metric = "Result field"
+            if (not isinstance(args.contour_levels, int) or isinstance(args.contour_levels, bool)
+                    or not 2 <= args.contour_levels <= 1000):
+                raise ValueError("Contour levels must be an integer between 2 and 1000.")
+            candidate.contour_levels = args.contour_levels
+            candidate.plot_title = args.plot_title.strip()
+            if args.active is None:
+                candidate.active_filter = None
+            elif current.active_filter is None or args.active != current.active_filter.name:
+                raise ValueError(
+                    f"Settings require active submodelpart '{args.active}'. "
+                    "Open the current case with that active filter before loading these settings.")
+            candidate._reset_view_bounds()
+            if args.xlim is not None:
+                candidate.view_xlim = args.xlim
+            if args.ylim is not None:
+                candidate.view_ylim = args.ylim
+            candidate.update_plot()
+            toolbar = NavigationToolbar2QT(candidate.canvas, self)
+        except (OSError, ValueError, TypeError, OverflowError, RuntimeError) as error:
+            if candidate.fig is not None:
+                if candidate.canvas is not current.canvas:
+                    candidate.canvas.close()
+                    candidate.canvas.deleteLater()
+                candidate.fig.clear()
+            message = f"Could not load settings: {error}"
+            self.statusBar().showMessage(message)
+            QtWidgets.QMessageBox.warning(self, "Visualization settings", message)
+            return
+        self._stop_playback()
+        old_toolbar = self.toolbar
+        self.plot_layout.replaceWidget(old_toolbar, toolbar)
+        self.plot_layout.replaceWidget(current.canvas, candidate.canvas)
+        self.viewer, self.toolbar = candidate, toolbar
+        self.frame_index = 0
+        if hasattr(self, "_calculated_field_draft"):
+            del self._calculated_field_draft
+        old_toolbar.close()
+        old_toolbar.deleteLater()
+        current.canvas.close()
+        current.canvas.deleteLater()
+        current.fig.clear()
+        candidate.canvas.show()
+        toolbar.show()
+        self.sync_controls()
+        message = f"Loaded settings: {filename}"
+        unavailable = sorted(set(candidate.calculated_fields) - set(candidate.result_names))
+        if unavailable:
+            message += "; unavailable calculated fields: " + ", ".join(unavailable)
+        self.statusBar().showMessage(message, 10000)
 
     def define_calculated_field(self, name, formula):
         original = [header for header in self.viewer.headers if header.header_line >= 0]
@@ -778,7 +908,8 @@ class GidMainWindow(QtWidgets.QMainWindow):
             "gradient": (".csv", "CSV (*.csv)"),
         }[kind]
         filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, f"Save {kind}", f"{self.viewer.current_result}_{kind}{suffix}", filters)
+            self, f"Save {kind}",
+            f"{sanitize_filename_part(self.viewer.current_result) or 'result'}_{kind}{suffix}", filters)
         if not filename:
             return
         path = Path(filename)
@@ -847,6 +978,25 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.viewer.canvas.close()
         self.viewer.fig.clear()
         super().closeEvent(event)
+
+
+class SettingsDialog(QtWidgets.QDialog):
+    def __init__(self, window):
+        super().__init__(window)
+        self.setWindowTitle("Visualization settings")
+        layout = QtWidgets.QVBoxLayout(self)
+        note = QtWidgets.QLabel("Save this visualization or load settings onto the current case.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        save = QtWidgets.QPushButton("Save settings…")
+        save.clicked.connect(lambda: window.run_action(lambda: window.save_file("settings")))
+        layout.addWidget(save)
+        load = QtWidgets.QPushButton("Load settings…")
+        load.clicked.connect(window.load_settings)
+        layout.addWidget(load)
+        close = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(self.reject)
+        layout.addWidget(close)
 
 
 class CalculatedFieldDialog(QtWidgets.QDialog):

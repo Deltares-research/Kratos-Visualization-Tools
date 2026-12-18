@@ -354,6 +354,23 @@ def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     assert json.loads(settings.read_text())["calculated_fields"] == v.calculated_fields
 
 
+def test_calculated_field_sqrt_button_applies_formula(window):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("ROOT")
+    buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
+    buttons["sqrt"].click()
+    dialog.formula.insert("PRESSURE)")
+    assert dialog.formula.text() == "sqrt(PRESSURE)"
+    dialog._apply()
+    assert window.viewer.calculated_fields["ROOT"] == "sqrt(PRESSURE)"
+    values = window.viewer._load_cached_values("ROOT", window.viewer.get_current_step(), "OnNodes")[1]
+    original = window.viewer._load_cached_values("PRESSURE", window.viewer.get_current_step(), "OnNodes")[1]
+    for node_id in values:
+        np.testing.assert_allclose(values[node_id], np.sqrt(original[node_id]))
+
+
 def test_calculated_field_popup_restores_applied_and_failed_drafts(window, monkeypatch):
     from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
 

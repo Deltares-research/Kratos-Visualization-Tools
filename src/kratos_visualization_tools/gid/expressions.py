@@ -12,7 +12,7 @@ from .calculations import compute_nodal_gradient, tensor_component, vector_compo
 from .models import ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS
 
 
-FUNCTIONS = ("abs", "mag", "min", "max", "grad", "grad_x", "grad_y")
+FUNCTIONS = ("abs", "mag", "sqrt", "min", "max", "grad", "grad_x", "grad_y")
 TENSOR_ATTRIBUTES = TENSOR_COMPONENTS + ("zz", "yz", "zy", "xz", "zx")
 Array = NDArray[np.float64]
 
@@ -152,6 +152,11 @@ class FieldExpression:
             value = evaluate(node.args[0])
             if function in ("abs", "mag"):
                 return np.linalg.norm(value, axis=1) if np.ndim(value) == 2 else np.abs(value)
+            if function == "sqrt":
+                value = scalar(value)
+                if np.any(value[valid] < 0):
+                    raise ValueError("Square root of a negative value in the formula.")
+                return np.sqrt(value, out=np.full_like(value, np.nan), where=valid)
             if function in ("min", "max"):
                 operation = np.minimum if function == "min" else np.maximum
                 return operation(scalar(value), scalar(evaluate(node.args[1])))

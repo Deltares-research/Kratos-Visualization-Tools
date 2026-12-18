@@ -876,6 +876,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         help_text = QtWidgets.QLabel(
             "Result names are case-insensitive. Use STRESS.xx, STRESS.yy or STRESS.trace.\n"
             "abs / mag: scalar absolute value or vector magnitude.\n"
+            "sqrt: square root of a non-negative scalar.\n"
             "min(a,b) / max(a,b): pointwise. grad: magnitude; grad_x / grad_y: components.\n"
             "Inputs use the same step; Gauss-point data is projected to nodes.\n"
             "Calculated fields produce scalars. Units are not converted automatically.")

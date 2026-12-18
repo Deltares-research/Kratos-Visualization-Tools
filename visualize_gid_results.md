@@ -119,6 +119,7 @@ STRESS.xx + STRESS.yy
 STRESS.trace - WATER_PRESSURE
 max(WATER_PRESSURE, 0)
 min(abs(WATER_PRESSURE), 100)
+sqrt(abs(WATER_PRESSURE))
 grad(WATER_PRESSURE)
 grad_x(STRESS.xx) + grad_y(STRESS.yy)
 abs(DISPLACEMENT)
@@ -126,6 +127,7 @@ abs(DISPLACEMENT)
 
 Supported operations are `+`, `-`, `*`, `/`, unary signs and parentheses.
 `abs` and `mag` return scalar absolute value or vector magnitude.
+`sqrt` returns the square root of a scalar; negative inputs produce an error.
 `min(a,b)` and `max(a,b)` operate pointwise, not over the whole mesh.
 `grad` returns the gradient magnitude; `grad_x` and `grad_y` return its
 components using the existing nodal-gradient calculation.

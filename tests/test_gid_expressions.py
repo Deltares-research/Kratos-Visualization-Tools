@@ -32,6 +32,8 @@ def fields():
     ("stress.trace - WATER_PRESSURE", [11, 9, 8]),
     ("abs(DISPLACEMENT)", [5, 5, 5]),
     ("mag(DISPLACEMENT)", [5, 5, 5]),
+    ("sqrt(WATER_PRESSURE + 1)", [0, np.sqrt(2), np.sqrt(3)]),
+    ("sqrt(abs(WATER_PRESSURE))", [1, 1, np.sqrt(2)]),
     ("DISPLACEMENT.x + DISPLACEMENT.y", [7, 7, 7]),
     ("grad_x(WATER_PRESSURE)", [2, 2, 2]),
     ("grad_y(WATER_PRESSURE)", [3, 3, 3]),
@@ -50,6 +52,7 @@ def test_formula_numeric_results(fields, formula, expected):
     "WATER_PRESSURE ** 2", "open('file')", "lambda: WATER_PRESSURE",
     "min(WATER_PRESSURE)", "max(WATER_PRESSURE, x=1)", "True + WATER_PRESSURE",
     "unknown + 1", "WATER_PRESSURE +", "42", "1e400 + WATER_PRESSURE",
+    "sqrt(WATER_PRESSURE, 1)", "sqrt()",
 ])
 def test_invalid_formula_rejected(fields, formula):
     with pytest.raises(ValueError):
@@ -62,6 +65,8 @@ def test_invalid_formula_rejected(fields, formula):
     ("DISPLACEMENT + 1", "vector component"),
     ("WATER_PRESSURE.xx", "not available"),
     ("STRESS.x", "not available"),
+    ("sqrt(WATER_PRESSURE)", "negative"),
+    ("sqrt(DISPLACEMENT)", "vector component"),
 ])
 def test_runtime_errors_explicit(fields, formula, message):
     headers, values, tri = fields
@@ -87,6 +92,16 @@ def test_sparse_ids_are_aligned_not_zipped(fields):
         [1, 2, 3], lambda name, loc: values[name], tri)
     assert set(result) == {1, 3}
     np.testing.assert_allclose([result[1][0], result[3][0]], [3, 6])
+
+
+def test_sqrt_ignores_nodes_missing_another_input(fields):
+    headers, values, tri = fields
+    del values["STRESS"][1][1]
+    with np.errstate(invalid="raise"):
+        result = FieldExpression("sqrt(WATER_PRESSURE) + STRESS.yy", headers).evaluate(
+            [1, 2, 3], lambda name, loc: values[name], tri)
+    assert set(result) == {2, 3}
+    np.testing.assert_allclose([result[2][0], result[3][0]], [7, 6 + np.sqrt(2)])
 
 
 def test_gradient_requires_triangulation(fields):

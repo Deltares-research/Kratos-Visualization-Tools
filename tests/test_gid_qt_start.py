@@ -128,6 +128,7 @@ def test_single_file_picker_launches_viewer(tmp_path, start_window, monkeypatch)
     mesh, result = tmp_path / "model.post.msh", tmp_path / "model.post.res"
     write_mesh(mesh)
     write_results(result)
+    start_window.defaults["plot_title"] = "Combined indicator"
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                         lambda *args: (str(mesh), ""))
     calls = []
@@ -135,6 +136,7 @@ def test_single_file_picker_launches_viewer(tmp_path, start_window, monkeypatch)
     start_window.single_button.click()
     assert calls[0]["res_path"] == result
     assert calls[0]["initial_result"] == "DISPLACEMENT"
+    assert calls[0]["plot_title"] == "Combined indicator"
 
 
 def test_comparison_pickers_launch_comparison_window(tmp_path, start_window, monkeypatch):

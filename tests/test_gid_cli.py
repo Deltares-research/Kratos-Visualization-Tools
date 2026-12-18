@@ -166,6 +166,7 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
                 "colormap": "plasma",
                 "color_scale": "symlog",
                 "color_linthresh": 0.05,
+                "plot_title": "Combined indicator",
             }
         ),
         encoding="utf-8",
@@ -193,6 +194,7 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
     assert captured["initial_colormap"] == "plasma"
     assert captured["color_scale"] == "symlog"
     assert captured["color_linthresh"] == 0.05
+    assert captured["plot_title"] == "Combined indicator"
     assert captured["show_profile"]
 
 

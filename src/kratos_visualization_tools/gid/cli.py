@@ -140,6 +140,7 @@ def main():
     args.initial_show_deformation = False
     args.initial_deformation_scale = 1.0
     args.calculated_fields = {}
+    args.plot_title = ""
     solution_paths = None
     if args.settings:
         settings_path = Path(args.settings).expanduser().resolve()
@@ -228,6 +229,7 @@ def main():
             "show_deformation": args.initial_show_deformation,
             "deformation_scale": args.initial_deformation_scale,
             **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
+            **({"plot_title": args.plot_title} if args.plot_title else {}),
         })
 
     if not args.name:
@@ -411,6 +413,7 @@ def main():
             color_scale=args.color_scale,
             color_linthresh=args.color_linthresh,
             **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
+            **({"plot_title": args.plot_title} if args.plot_title else {}),
         )
     else:
         # Static mode: load single result and save to file

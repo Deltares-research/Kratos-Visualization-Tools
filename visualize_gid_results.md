@@ -72,6 +72,14 @@ are hidden. Profiles and coordinate inspection still refer to the selected
 simulation result. Mesh quality selection is session-only and is not available
 in comparison mode.
 
+In the single/folder viewer, enter **Plot title** and click **Apply title** (or
+press Enter) to replace the entire heading above the picture with your text.
+The custom title stays unchanged when switching fields, steps or folder stages,
+including during playback and mesh-quality display. Clear the entry and apply
+to restore the automatic result/step or mesh-quality title. Titles are treated
+as literal text, included in saved images, and preserved by **Save settings…**.
+They do not change result names or source files.
+
 The window title keeps only the filename. **Model summary** opens a selectable,
 read-only report with full mesh/result paths, node and element counts, available
 result fields, locations, and the time-step count/range. Counts describe the

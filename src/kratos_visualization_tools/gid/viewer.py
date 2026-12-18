@@ -60,7 +60,11 @@ class InteractiveViewer:
         calculated_fields: Optional[Dict[str, str]] = None,
         color_scale: str = "linear",
         color_linthresh: Optional[float] = None,
+        plot_title: str = "",
     ):
+        if not isinstance(plot_title, str):
+            raise ValueError("Plot title must be text.")
+        self.plot_title = plot_title.strip()
         color_normalization(color_scale, color_linthresh, 0.0, 1.0)
         self.color_scale = color_scale
         self.color_linthresh = color_linthresh
@@ -877,7 +881,9 @@ class InteractiveViewer:
         self.ax0.set_ylabel("xyz"[vertical])
         section_label = (f", {self.all_nodes.axis}={self.all_nodes.coordinate:g}"
                          if isinstance(self.all_nodes, SectionNodes) else "")
-        self.ax0.set_title(f"{self.current_result} @ step {step}{section_label}")
+        self.ax0.set_title(
+            self.plot_title or f"{self.current_result} @ step {step}{section_label}",
+            parse_math=not bool(self.plot_title))
         self.ax0.set_xlim(self.view_xlim)
         self.ax0.set_ylim(self.view_ylim)
         self.draw_menu()
@@ -955,7 +961,7 @@ class InteractiveViewer:
             self._render_field_plot(scalar, ux, uy, plot_xy, result_type, active_point_mask, is_vector)
         self._render_profile_panel(scalar, result_type, values, plot_xy, active_point_mask, is_vector)
         self._finalize_plot_layout(step)
-        if quality_visible:
+        if quality_visible and not self.plot_title:
             suffix = " (original tetrahedra)" if isinstance(self.all_nodes, SectionNodes) else ""
             self.ax0.set_title(f"Mesh quality: {self.mesh_quality_metric}{suffix}")
             self.fig.canvas.draw_idle()
@@ -1641,6 +1647,7 @@ class InteractiveViewer:
             "color_linthresh": self.color_linthresh,
             "active_submodelpart": self.active_filter.name if self.active_filter else None,
             "calculated_fields": self.calculated_fields,
+            "plot_title": self.plot_title,
         }
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")

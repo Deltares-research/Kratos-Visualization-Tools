@@ -215,6 +215,7 @@ def render_plot_interactive(
     calculated_fields: Optional[Dict[str, str]] = None,
     color_scale: str = "linear",
     color_linthresh: Optional[float] = None,
+    plot_title: str = "",
 ):
     """Launch interactive viewer."""
     viewer = InteractiveViewer(
@@ -248,6 +249,7 @@ def render_plot_interactive(
         calculated_fields=calculated_fields,
         color_scale=color_scale,
         color_linthresh=color_linthresh,
+        plot_title=plot_title,
     )
     plt.show()
 

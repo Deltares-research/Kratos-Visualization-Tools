@@ -306,6 +306,14 @@ class GidMainWindow(QtWidgets.QMainWindow):
         self.solution = self.combo("Solution", [], self.select_solution)
         self.solution.setVisible(bool(self.viewer.solution_paths))
         self.result = self.combo("Result", [], self.select_result)
+        self.plot_title = QtWidgets.QLineEdit()
+        self.plot_title.setPlaceholderText("Automatic (result @ step)")
+        self.plot_title.setClearButtonEnabled(True)
+        self.plot_title.setToolTip(
+            "Custom text above the picture. Leave empty for the automatic title.")
+        self.form.addRow("Plot title", self.plot_title)
+        self.button("Apply title", self.apply_plot_title)
+        self.plot_title.returnPressed.connect(lambda: self.run_action(self.apply_plot_title))
         self.section_axis = QtWidgets.QComboBox()
         self.section_axis.addItems(["x", "y", "z"])
         self.section_axis.setToolTip("Axis normal to the section plane.")
@@ -528,6 +536,8 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def sync_controls(self):
         v = self.viewer
+        if not self.plot_title.hasFocus():
+            self.plot_title.setText(v.plot_title)
         if v.profile_skipped_walls:
             self.statusBar().showMessage("Skipped walls without results: " + ", ".join(v.profile_skipped_walls))
         elif self.statusBar().currentMessage().startswith("Skipped walls without results:"):
@@ -639,6 +649,9 @@ class GidMainWindow(QtWidgets.QMainWindow):
             self.viewer._store_current_view()
         self.viewer.update_plot()
         self.toolbar.update()
+
+    def apply_plot_title(self):
+        self.change("plot_title", self.plot_title.text().strip())
 
     def change(self, attribute, value):
         if attribute in ("current_component", "current_tensor_component", "show_gradient",

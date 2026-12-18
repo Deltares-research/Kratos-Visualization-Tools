@@ -140,6 +140,8 @@ class GidStartWindow(QtWidgets.QMainWindow):
             "initial_deformation_scale": self.defaults.get("deformation_scale", 1.0),
             **({"calculated_fields": self.defaults["calculated_fields"]}
                if self.defaults.get("calculated_fields") else {}),
+            **({"plot_title": self.defaults["plot_title"]}
+               if self.defaults.get("plot_title") else {}),
         }
         return render_plot_gui(**renderer_options)
 

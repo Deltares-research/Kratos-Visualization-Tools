@@ -144,6 +144,29 @@ def test_selectors_and_controls(window, app):
     app.processEvents()
 
 
+def test_custom_plot_title_replaces_entire_heading_and_can_be_cleared(window):
+    viewer = window.viewer
+    title = r"Combined indicator $H/\median(H)$"
+    assert viewer.ax0.get_title() == "PRESSURE @ step 2"
+    window.plot_title.setText(title)
+    window.plot_title.returnPressed.emit()
+    assert viewer.ax0.get_title() == title
+    assert not viewer.ax0.title.get_parse_math()
+    window.move_step(-1)
+    assert viewer.ax0.get_title() == title
+    window.result.setCurrentText("DISPLACEMENT")
+    assert viewer.ax0.get_title() == title
+    window.checks["show_mesh"].click()
+    window.mesh_quality.setCurrentText("Element size")
+    assert viewer.ax0.get_title() == title
+    window.plot_title.clear()
+    buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    buttons["Apply title"].click()
+    assert viewer.ax0.get_title() == "Mesh quality: Element size"
+    window.mesh_quality.setCurrentText("Result field")
+    assert viewer.ax0.get_title() == "DISPLACEMENT @ step 2"
+
+
 def test_mesh_display_selector_switches_quality_and_back(window):
     assert not window.mesh_quality.isEnabled()
     quality_lines = window.checks["show_quality_mesh_lines"]
@@ -1618,6 +1641,7 @@ def test_real_cli_launch_with_saved_settings(app, options, tmp_path, monkeypatch
         "mode": "single", "result": "DISPLACEMENT", "step": "2",
         "component": "y", "show_mesh": True, "show_profile": True,
         "colormap": "plasma", "show_deformation": True, "deformation_scale": 4.0,
+        "plot_title": "Combined indicator",
     }))
     monkeypatch.setattr(sys, "argv", [
         "gid", str(tmp_path / "model.post.msh"), "--gui", "--settings", str(settings_path)])
@@ -1629,5 +1653,9 @@ def test_real_cli_launch_with_saved_settings(app, options, tmp_path, monkeypatch
     assert window.checks["show_profile"].isChecked()
     assert window.checks["show_deformation"].isChecked()
     assert window.scale.value() == 4.0
+    assert window.plot_title.text() == "Combined indicator"
+    assert window.viewer.ax0.get_title() == "Combined indicator"
+    saved = window.viewer.save_current_settings(tmp_path / "saved.json")
+    assert json.loads(saved.read_text())["plot_title"] == "Combined indicator"
     window.close()
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)

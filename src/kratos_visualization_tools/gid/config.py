@@ -76,6 +76,9 @@ def apply_visualization_settings(args, settings: Dict[str, object]):
     args.initial_colormap = settings.get("colormap")
     args.initial_show_deformation = bool(settings.get("show_deformation", False))
     args.initial_deformation_scale = float(settings.get("deformation_scale", 1.0))
+    args.plot_title = settings.get("plot_title", "")
+    if not isinstance(args.plot_title, str):
+        raise ValueError("Plot title must be text.")
     definitions = settings.get("calculated_fields", {})
     if not isinstance(definitions, dict) or not all(
             isinstance(name, str) and isinstance(formula, str)

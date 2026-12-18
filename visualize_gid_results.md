@@ -94,11 +94,17 @@ unavailable in a stage rather than mixing different fields on one scale.
 #### Calculated fields
 
 In the single-solution or folder desktop viewer, click **New field…** to open
-the **Calculated field** popup. Enter a unique field name and a formula.
+the **Calculated field** popup. Enter a unique **Display name** and a formula.
+The display name is the plot/result label, not a formula variable: spaces and
+punctuation are allowed, for example
+`Combined indicator max(H/median H, C/median C)`. Names must be non-empty,
+single-line text and cannot conflict with original fields, `X`, `Y`, or function
+names. Intermediate formula variables still require valid identifiers.
+Original GiD results files are never modified.
 Use the input/component selectors and **Insert input**, or type directly.
 The editor accepts one expression or several assignments on separate lines.
 **Apply** evaluates them in order and selects the last line's value as the new
-scalar result, displayed under **Field name**. Intermediate variables remain
+scalar result, displayed under **Display name**. Intermediate variables remain
 local to that formula.
 To edit a definition, select its name in the popup.
 Reopening the popup restores the last field name and formula, including failed
@@ -113,6 +119,8 @@ when needed. You can choose any location; the last successfully saved or loaded
 formula folder is remembered across viewer sessions, separately from the
 mesh/results folder. If that folder no longer exists, the dialogs return to the
 home formula folder. Existing JSON files are not moved automatically.
+JSON files and saved settings retain the full display name; suggested JSON
+filenames replace unsafe characters without changing the displayed text.
 Loading does not
 change the active result until **Apply** is clicked; this also lets you edit a
 formula that refers to fields from another solution. The JSON format is:
@@ -136,7 +144,7 @@ abs(DISPLACEMENT)
 X + 2 * Y
 ```
 
-For example, enter `IND` as **Field name** and use this multiline formula
+For example, enter `IND` as **Display name** and use this multiline formula
 (replace the input names with those in your files):
 
 ```text

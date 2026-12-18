@@ -14,9 +14,13 @@ from .results import pick_step, resolve_mesh_result_paths
 from .sections import SectionNodes, section_gauss_values, section_nodal_values
 
 
+def sanitize_filename_part(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value)).strip("_")
+
+
 def build_output_path(prefix: str, step: str, location: Optional[str], suffix: str) -> Path:
     """Create a clean output filename from result metadata with sanitized separators."""
-    safe_prefix = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(prefix)).strip("_") or "result"
+    safe_prefix = sanitize_filename_part(prefix) or "result"
     safe_step = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(step)).replace(".", "_").strip("_") or "step"
     safe_location = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(location or "auto")).strip("_") or "auto"
     return Path(f"{safe_prefix}_{safe_step}_{safe_location}{suffix}")

@@ -25,7 +25,8 @@ from .parsing import detect_profile_nodes, load_values, scan_result_headers
 from .calculations import build_scalar_field_from_values, ordered_line_components, project_element_to_nodes, sample_scalar_at_points
 from .viewer import InteractiveViewer
 from .profile_bundle import save_profile_bundle
-from .expressions import COORDINATES, FieldExpression, FUNCTIONS, RESERVED_NAMES, TENSOR_ATTRIBUTES
+from .expressions import COORDINATES, FieldExpression, FUNCTIONS, TENSOR_ATTRIBUTES, validate_calculated_field_name
+from .exports import sanitize_filename_part
 from .sections import SectionNodes
 from .results import resolve_mesh_result_paths
 
@@ -483,11 +484,9 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def define_calculated_field(self, name, formula):
         original = [header for header in self.viewer.headers if header.header_line >= 0]
-        if (not name.isidentifier() or name.casefold() in RESERVED_NAMES or
-                any(header.name.casefold() == name.casefold() for header in original)):
-            raise ValueError(
-                "Choose a unique field name (letters, digits and underscores; "
-                "not X, Y or a function name).")
+        validate_calculated_field_name(name)
+        if any(header.name.casefold() == name.casefold() for header in original):
+            raise ValueError("Choose a display name different from an original result field.")
         if any(key != name and key.casefold() == name.casefold()
                for key in self.viewer.calculated_fields):
             raise ValueError("A calculated field with this name already exists.")
@@ -853,7 +852,8 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         name, formula = getattr(window, "_calculated_field_draft", (
             default_name, window.viewer.calculated_fields.get(default_name, "")))
         self.name.setCurrentText(name)
-        layout.addRow("Field name", self.name)
+        self.name.setToolTip("Descriptive display name for the plot; spaces and punctuation are allowed.")
+        layout.addRow("Display name", self.name)
         self.formula = QtWidgets.QPlainTextEdit()
         self.formula.setMinimumHeight(120)
         self.formula.setPlainText(formula)
@@ -884,7 +884,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         help_text = QtWidgets.QLabel(
             "Result names are case-insensitive. Use STRESS.xx, STRESS.yy or STRESS.trace.\n"
             "X / Y: undeformed mesh coordinates. Assign variables on separate lines;\n"
-            "the last line's value is displayed under Field name.\n"
+            "the last line's value is displayed under Display name.\n"
             "abs / mag: scalar absolute value or vector magnitude.\n"
             "sqrt: square root of a non-negative scalar.\n"
             "median(expr): one median over valid nodes, applied to all valid nodes.\n"
@@ -926,8 +926,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         if not isinstance(data, dict):
             raise ValueError("Formula JSON must be an object with 'name' and 'formula' strings.")
         name, formula = data.get("name"), data.get("formula")
-        if not isinstance(name, str) or not name.strip().isidentifier():
-            raise ValueError("Formula name must be a valid identifier.")
+        validate_calculated_field_name(name)
         if not isinstance(formula, str) or not formula.strip():
             raise ValueError("Formula must be a non-empty string.")
         return name.strip(), formula
@@ -953,8 +952,13 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         try:
             name, formula = self._validate_formula_file({
                 "name": self.name.currentText(), "formula": self.formula.toPlainText()})
+            filename_stem = sanitize_filename_part(name).strip(".") or "formula"
+            reserved = {"CON", "PRN", "AUX", "NUL"} | {
+                f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)}
+            if filename_stem.split(".", 1)[0].upper() in reserved:
+                filename_stem = "_" + filename_stem
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self, "Save calculated field", str(self._formula_directory() / f"{name}.json"),
+                self, "Save calculated field", str(self._formula_directory() / f"{filename_stem}.json"),
                 "JSON files (*.json)")
             if not filename:
                 return

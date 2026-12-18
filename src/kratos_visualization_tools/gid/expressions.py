@@ -237,12 +237,19 @@ class FieldExpression:
                 if valid[index] and np.isfinite(result[index])}
 
 
+def validate_calculated_field_name(name: str):
+    if not isinstance(name, str) or not name.strip() or not name.isprintable():
+        raise ValueError("Calculated-field name must be non-empty, single-line text.")
+    if name.casefold() in RESERVED_NAMES:
+        raise ValueError("Calculated-field name must not be X, Y or a function name.")
+
+
 def calculated_headers(headers: Sequence[ResultHeader], definitions: dict[str, str]):
     original = [header for header in headers if header.header_line >= 0]
     result = list(original)
     for name, formula in definitions.items():
-        if (not name.isidentifier() or name.casefold() in RESERVED_NAMES or
-                name.casefold() in {header.name.casefold() for header in original}):
+        validate_calculated_field_name(name)
+        if name.casefold() in {header.name.casefold() for header in original}:
             raise ValueError(f"Invalid or conflicting calculated-field name '{name}'.")
         tree = _parse_formula(formula)
         functions = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}

@@ -346,7 +346,9 @@ def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
 
     dialog = CalculatedFieldDialog(window)
-    dialog.name.setCurrentText("DOUBLED")
+    name = "Combined indicator max(H/median H, C/median C)"
+    original_results = window.viewer.res_path.read_bytes()
+    dialog.name.setCurrentText(name)
     dialog.input.setCurrentText("PRESSURE")
     dialog._insert_input()
     assert dialog.formula.toPlainText() == "PRESSURE"
@@ -354,11 +356,12 @@ def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     dialog._apply()
     assert dialog.result() == QtWidgets.QDialog.DialogCode.Accepted
     v = window.viewer
-    assert v.current_result == "DOUBLED"
-    assert window.result.currentText() == "DOUBLED"
+    assert v.current_result == name
+    assert window.result.currentText() == name
+    assert v.ax0.get_title() == f"{name} @ step 2"
     assert window.step.count() == 2
     raw = v._load_cached_values("PRESSURE", v.get_current_step(), "OnNodes")[1]
-    computed = v._load_cached_values("DOUBLED", v.get_current_step(), "OnNodes")[1]
+    computed = v._load_cached_values(name, v.get_current_step(), "OnNodes")[1]
     for node_id in raw:
         assert computed[node_id][0] == abs(raw[node_id][0] * 2)
     window.profile_x.setText("0")
@@ -368,6 +371,7 @@ def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     assert json.loads(config.read_text())["metadata"]["formula"] == "max(abs(pressure * 2), 0)"
     settings = v.save_current_settings(tmp_path / "settings.json")
     assert json.loads(settings.read_text())["calculated_fields"] == v.calculated_fields
+    assert v.res_path.read_bytes() == original_results
 
 
 def test_calculated_field_sqrt_button_applies_formula(window):
@@ -469,7 +473,8 @@ def test_calculated_field_popup_retains_unapplied_text_and_can_copy_definition(w
 def test_calculated_field_json_round_trip_and_apply(window, tmp_path, monkeypatch):
     from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
 
-    window.define_calculated_field("CUSTOM", "PRESSURE * 2")
+    name = "Combined indicator max(H/median H, C/median C)"
+    window.define_calculated_field(name, "PRESSURE * 2")
     dialog = CalculatedFieldDialog(window)
     formula = ("HESS_S = abs(PRESSURE)\n"
                "WALL_C = 1/(X+Y+0.25)\n"
@@ -482,33 +487,35 @@ def test_calculated_field_json_round_trip_and_apply(window, tmp_path, monkeypatc
     buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
     buttons["Save formula..."].click()
     assert json.loads(path.read_text(encoding="utf-8")) == {
-        "name": "CUSTOM", "formula": formula}
+        "name": name, "formula": formula}
     dialog.name.setCurrentText("TEMP")
     dialog.formula.setPlainText("PRESSURE * 4")
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                         lambda *args: (str(path), "JSON (*.json)"))
     buttons["Load formula..."].click()
-    assert dialog.name.currentText() == "CUSTOM"
+    assert dialog.name.currentText() == name
     assert dialog.formula.toPlainText() == formula
-    assert window.viewer.calculated_fields["CUSTOM"] == "PRESSURE * 2"
+    assert window.viewer.calculated_fields[name] == "PRESSURE * 2"
     dialog._apply()
     viewer = window.viewer
-    assert viewer.calculated_fields["CUSTOM"] == formula
+    assert viewer.calculated_fields[name] == formula
     assert CalculatedFieldDialog(window).formula.toPlainText() == formula
     settings = viewer.save_current_settings(tmp_path / "settings.json")
-    assert json.loads(settings.read_text())["calculated_fields"]["CUSTOM"] == formula
+    assert json.loads(settings.read_text())["calculated_fields"][name] == formula
     window.move_step(-1)
     step = viewer.get_current_step()
     pressure = viewer._load_cached_values("PRESSURE", step, "OnNodes")[1]
     hess = np.array([abs(pressure[node_id][0]) for node_id in viewer.node_ids])
     wall = 1 / (viewer.pts[:, 0] + viewer.pts[:, 1] + 0.25)
     expected = np.maximum(hess / np.median(hess), wall / np.median(wall))
-    values = viewer._load_cached_values("CUSTOM", step, "OnNodes")[1]
+    values = viewer._load_cached_values(name, step, "OnNodes")[1]
     np.testing.assert_allclose([values[node_id][0] for node_id in viewer.node_ids], expected)
 
 
 @pytest.mark.parametrize("contents", [
-    "{", "[]", '{"name": "BAD NAME", "formula": "PRESSURE"}',
+    "{", "[]", '{"name": "  ", "formula": "PRESSURE"}',
+    '{"name": 42, "formula": "PRESSURE"}',
+    '{"name": "BAD\\nNAME", "formula": "PRESSURE"}',
     '{"name": "VALID", "formula": 42}', '{"name": "VALID", "formula": " "}',
 ])
 def test_calculated_field_json_rejects_bad_files_without_losing_draft(
@@ -560,12 +567,20 @@ def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp
     assert not dialog.settings.contains("last_formula_directory")
 
 
+@pytest.mark.parametrize("name, filename", [
+    ("CUSTOM", "CUSTOM.json"),
+    ("Combined indicator max(H/median H, C/median C)",
+     "Combined_indicator_max_H_median_H_C_median_C.json"),
+    ("../Indicator", "_Indicator.json"),
+    ("CON", "_CON.json"),
+    ("...", "formula.json"),
+])
 def test_calculated_field_save_suggests_name_and_json_extension(
-        window, tmp_path, monkeypatch, formula_storage):
+        window, tmp_path, monkeypatch, formula_storage, name, filename):
     from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
 
     dialog = CalculatedFieldDialog(window)
-    dialog.name.setCurrentText("CUSTOM")
+    dialog.name.setCurrentText(name)
     dialog.formula.setPlainText("PRESSURE * 2")
     suggested = []
 
@@ -575,9 +590,10 @@ def test_calculated_field_save_suggests_name_and_json_extension(
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose_file)
     dialog.save_formula()
-    assert suggested == [str(formula_storage / "CUSTOM.json")]
+    assert suggested == [str(formula_storage / filename)]
     assert formula_storage.is_dir()
-    assert json.loads((tmp_path / "custom.json").read_text(encoding="utf-8"))["formula"] == "PRESSURE * 2"
+    assert json.loads((tmp_path / "custom.json").read_text(encoding="utf-8")) == {
+        "name": name, "formula": "PRESSURE * 2"}
 
 
 def test_calculated_field_formula_directory_is_shared_and_remembered(window, tmp_path, monkeypatch):
@@ -668,21 +684,22 @@ def test_calculated_field_reports_directory_settings_write_failure(window, tmp_p
     assert len(warnings) == 1 and "Could not save the last used formula directory" in warnings[0]
 
 
-def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["CUSTOM", "Combined indicator max(H/median H, C/median C)"])
+def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_path, monkeypatch, name):
     window = GidMainWindow(**options)
     warnings = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                         lambda *args: warnings.append(args[2]))
     try:
-        assert window.run_action(lambda: window.define_calculated_field("CUSTOM", "PRESSURE * 2"))
-        expected = window.viewer._load_cached_values("CUSTOM", 2, "OnNodes")[1]
+        assert window.run_action(lambda: window.define_calculated_field(name, "PRESSURE * 2"))
+        expected = window.viewer._load_cached_values(name, 2, "OnNodes")[1]
         definitions = dict(window.viewer.calculated_fields)
-        assert not window.run_action(lambda: window.define_calculated_field("CUSTOM", "PRESSURE / 0"))
+        assert not window.run_action(lambda: window.define_calculated_field(name, "PRESSURE / 0"))
         assert window.viewer.calculated_fields == definitions
         assert "Division by zero" in warnings[0]
         formula = "A = PRESSURE * 3\nIND = A"
-        assert window.run_action(lambda: window.define_calculated_field("CUSTOM", formula))
-        actual = window.viewer._load_cached_values("CUSTOM", 2, "OnNodes")[1]
+        assert window.run_action(lambda: window.define_calculated_field(name, formula))
+        actual = window.viewer._load_cached_values(name, 2, "OnNodes")[1]
         for node_id in expected:
             assert actual[node_id][0] == expected[node_id][0] * 1.5
         settings = window.viewer.save_current_settings(tmp_path / "custom.json")
@@ -696,8 +713,9 @@ def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_pat
             "calculated_fields": args.calculated_fields,
         })
         try:
-            assert restored.viewer.current_result == "CUSTOM"
-            values = restored.viewer._load_cached_values("CUSTOM", 2, "OnNodes")[1]
+            assert restored.viewer.current_result == name
+            assert restored.viewer.ax0.get_title() == f"{name} @ step 2"
+            values = restored.viewer._load_cached_values(name, 2, "OnNodes")[1]
             for node_id in actual:
                 assert values[node_id][0] == actual[node_id][0]
         finally:

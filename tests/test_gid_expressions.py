@@ -212,3 +212,15 @@ def test_multiline_six_term_formula_uses_last_value(final_line):
 def test_calculated_names_cannot_shadow_coordinates_or_functions(fields, name):
     with pytest.raises(ValueError, match="name"):
         calculated_headers(fields[0], {name: "WATER_PRESSURE"})
+
+
+def test_calculated_header_preserves_descriptive_display_name(fields):
+    name = "Combined indicator max(H/median H, C/median C)"
+    headers = calculated_headers(fields[0], {name: "abs(WATER_PRESSURE)"})
+    assert [(h.name, h.step) for h in headers if h.header_line < 0] == [(name, 1), (name, 2)]
+
+
+@pytest.mark.parametrize("name", ["", "  ", "First\nsecond", "Name\tvalue"])
+def test_calculated_names_reject_empty_or_control_text(fields, name):
+    with pytest.raises(ValueError, match="name"):
+        calculated_headers(fields[0], {name: "WATER_PRESSURE"})

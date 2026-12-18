@@ -8,6 +8,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import SymLogNorm
 import numpy as np
 import pytest
 
@@ -1104,6 +1105,44 @@ def test_play_uses_shared_scale_for_calculated_field_and_restores_auto(window):
     window.toggle_play()
     assert not window.timer.isActive()
     assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 4.0)
+
+
+def test_symmetric_log_color_scale_and_playback(window, monkeypatch, tmp_path):
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    window.color_scale.setCurrentText("symlog")
+    norm = window.viewer.colorbars[0].mappable.norm
+    assert isinstance(norm, SymLogNorm)
+    assert norm.linthresh == pytest.approx(0.12)
+    window.toggle_play()
+    window.advance_frame()
+    assert window.viewer.colorbars[0].mappable.norm.linthresh == pytest.approx(0.12)
+    window.toggle_play()
+    window.color_linthresh.setText("0.5")
+    window.run_action(window.apply_color_linthresh)
+    assert window.viewer.colorbars[0].mappable.norm.linthresh == 0.5
+    settings_path = window.viewer.save_current_settings(tmp_path / "single.json")
+    settings = json.loads(settings_path.read_text())
+    assert settings["color_scale"] == "symlog"
+    assert settings["color_linthresh"] == 0.5
+    window.toggle_play()
+    assert window.viewer.colorbars[0].mappable.get_clim() == (0.0, 12.0)
+    assert window.viewer.colorbars[0].mappable.norm.linthresh == 0.5
+    window.advance_frame()
+    assert window.viewer.colorbars[0].mappable.norm.linthresh == 0.5
+    window.color_linthresh.setText("0")
+    assert not window.run_action(window.apply_color_linthresh)
+    assert "positive" in warnings[-1]
+    assert window.viewer.color_linthresh == 0.5
+
+
+def test_symmetric_log_applies_to_mesh_quality(window):
+    window.checks["show_mesh"].click()
+    window.mesh_quality.setCurrentText("Element size")
+    window.color_scale.setCurrentText("symlog")
+    norm = window.viewer.colorbars[0].mappable.norm
+    assert isinstance(norm, SymLogNorm)
+    assert norm.linthresh > 0
 
 
 def test_play_uses_shared_gradient_range(window):

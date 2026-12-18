@@ -9,7 +9,7 @@ import numpy as np
 import matplotlib.tri as mtri
 from .calculations import build_node_arrays, build_scalar_field_from_values, field_scalar_value, finite_result_triangulation, sample_profile_path_from_triangulation, triangulation_from_connectivity, vector_component
 from .comparison import ComparisonViewer
-from .drawing import draw_scalar_isolines, draw_triangulation_boundary
+from .drawing import color_normalization, draw_scalar_isolines, draw_triangulation_boundary
 from .models import ActiveSubmodelPart, ResultHeader, SolutionData
 from .viewer import InteractiveViewer
 from .sections import SectionNodes
@@ -38,6 +38,8 @@ def render_plot_static(
     contour_levels: int = 12,
     show_isoline_labels: bool = False,
     profile_path: Optional[Sequence[Tuple[float, float]]] = None,
+    color_scale: str = "linear",
+    color_linthresh: Optional[float] = None,
 ):
     """Static plot saved to file (non-interactive)."""
     node_ids, id_to_pos, pts = build_node_arrays(all_nodes)
@@ -82,6 +84,7 @@ def render_plot_static(
         vmax = float(np.nanmax(scalar[finite_mask]))
         if vmin == vmax:
             vmax = vmin + 1e-12
+    norm = color_normalization(color_scale, color_linthresh, vmin, vmax)
 
     if show_profile:
         fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(15, 6), constrained_layout=True)
@@ -97,8 +100,7 @@ def render_plot_static(
             scalar,
             shading="gouraud",
             cmap="viridis",
-            vmin=vmin,
-            vmax=vmax,
+            norm=norm,
         )
         fig.colorbar(
             tpc,
@@ -106,7 +108,7 @@ def render_plot_static(
             label=f"{result_name} ({component if is_vector else tensor_component_mode if result_type.lower() == 'matrix' else 'scalar'})",
         )
     else:
-        ax0.scatter(xy[valid, 0], xy[valid, 1], c=scalar[valid], s=8, cmap="viridis", vmin=vmin, vmax=vmax)
+        ax0.scatter(xy[valid, 0], xy[valid, 1], c=scalar[valid], s=8, cmap="viridis", norm=norm)
 
     if show_isolines and tri is not None and result_type.lower() != "vector":
         draw_scalar_isolines(
@@ -211,6 +213,8 @@ def render_plot_interactive(
     initial_show_deformation: bool = False,
     initial_deformation_scale: float = 1.0,
     calculated_fields: Optional[Dict[str, str]] = None,
+    color_scale: str = "linear",
+    color_linthresh: Optional[float] = None,
 ):
     """Launch interactive viewer."""
     viewer = InteractiveViewer(
@@ -242,6 +246,8 @@ def render_plot_interactive(
         initial_show_deformation=initial_show_deformation,
         initial_deformation_scale=initial_deformation_scale,
         calculated_fields=calculated_fields,
+        color_scale=color_scale,
+        color_linthresh=color_linthresh,
     )
     plt.show()
 
@@ -266,6 +272,8 @@ def render_comparison(
     contour_levels: int = 12,
     show_isoline_labels: bool = False,
     profile_path: Optional[Sequence[Tuple[float, float]]] = None,
+    color_scale: str = "linear",
+    color_linthresh: Optional[float] = None,
 ):
     """Render two solutions with one shared scale, interactively or to an image."""
     viewer = ComparisonViewer(
@@ -287,6 +295,8 @@ def render_comparison(
         contour_levels=contour_levels,
         show_isoline_labels=show_isoline_labels,
         profile_path=profile_path,
+        color_scale=color_scale,
+        color_linthresh=color_linthresh,
     )
     if out_path is None:
         plt.show()

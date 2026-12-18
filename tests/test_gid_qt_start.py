@@ -115,7 +115,8 @@ def test_cli_opens_chooser_without_solution(monkeypatch, app):
         "profile_x": 18.0, "profile_path": None, "profile": True,
         "isolines": False, "comparison_show_isolines": True,
         "isoline_labels": False, "contour_levels": 12,
-        "colormap": None, "comparison_style": "background+isolines",
+        "colormap": None, "color_scale": "linear", "color_linthresh": None,
+        "comparison_style": "background+isolines",
         "show_mesh": False, "show_gradient": False,
         "show_deformation": False, "deformation_scale": 1.0,
     }]

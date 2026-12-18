@@ -136,6 +136,7 @@ class GidComparisonWindow(GidMainWindow):
         self.colormap = self.combo(
             "Colormap", self.viewer.colormaps,
             lambda value: self.change("current_colormap", value))
+        self.add_color_scale_controls()
         self.checks = {}
         for label, attribute in (
             ("Mesh", "show_mesh"), ("Isolines", "show_isolines"),
@@ -214,6 +215,7 @@ class GidComparisonWindow(GidMainWindow):
         self.tensor.setEnabled("matrix" in result_types)
         self.set_combo(self.style, v.styles, v.current_style)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
+        self.sync_color_scale_controls()
         for attribute, widget in self.checks.items():
             widget.blockSignals(True)
             widget.setChecked(getattr(v, attribute))

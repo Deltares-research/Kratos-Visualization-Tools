@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import math
+from numbers import Real
 from typing import Optional
 
 import numpy as np
 import matplotlib.tri as mtri
+from matplotlib.colors import Normalize, SymLogNorm
+
+
+def color_normalization(scale: str, linthresh: Optional[float], vmin, vmax):
+    if scale not in ("linear", "symlog"):
+        raise ValueError("Color scale must be 'linear' or 'symlog'.")
+    if linthresh is not None and (
+        isinstance(linthresh, bool) or not isinstance(linthresh, Real)
+        or not math.isfinite(linthresh) or linthresh <= 0
+    ):
+        raise ValueError("Color linear threshold must be a positive finite number.")
+    if scale == "linear":
+        return Normalize(vmin=vmin, vmax=vmax)
+    if linthresh is None:
+        magnitude = max(abs(vmin or 0.0), abs(vmax or 0.0))
+        linthresh = max(magnitude * 0.01, np.finfo(float).tiny) if magnitude else 1.0
+    return SymLogNorm(linthresh=linthresh, vmin=vmin, vmax=vmax)
 
 
 def draw_element_mesh(ax, elements, id_to_pos, xy, *, section=False, **style):

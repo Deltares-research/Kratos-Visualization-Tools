@@ -8,6 +8,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import SymLogNorm
 import numpy as np
 import pytest
 
@@ -124,6 +125,23 @@ def test_comparison_gui_shows_isoline_legend(window):
     assert [line.get_linestyle() for line in legend.get_lines()] == ["-", "--"]
     window.style.setCurrentText("both-filled")
     assert window.viewer.ax0.get_legend() is None
+
+
+def test_comparison_symmetric_log_color_scale_and_saved_settings(window, tmp_path):
+    window.color_scale.setCurrentText("symlog")
+    assert isinstance(window.viewer.colorbar.mappable.norm, SymLogNorm)
+    assert window.viewer.colorbar.mappable.norm.linthresh == pytest.approx(0.22)
+    window.color_linthresh.setText("0.25")
+    window.run_action(window.apply_color_linthresh)
+    window.style.setCurrentText("difference")
+    norm = window.viewer.colorbar.mappable.norm
+    assert isinstance(norm, SymLogNorm)
+    assert norm.linthresh == 0.25
+    assert np.isfinite(norm([-1.0, 0.0, 1.0])).all()
+    settings_path = window.viewer.save_current_settings(tmp_path / "comparison.json")
+    settings = json.loads(settings_path.read_text())
+    assert settings["color_scale"] == "symlog"
+    assert settings["color_linthresh"] == 0.25
 
 
 def test_apply_profile_shows_hidden_comparison_profiles(window):

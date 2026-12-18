@@ -59,6 +59,8 @@ def apply_visualization_settings(args, settings: Dict[str, object]):
         ("isoline_labels", "show_isoline_labels"),
         ("profile", "show_profile"),
         ("colormap", "colormap"),
+        ("color_scale", "color_scale"),
+        ("color_linthresh", "color_linthresh"),
         ("comparison_style", "style"),
         ("vmin", "vmin"),
         ("vmax", "vmax"),

@@ -1,12 +1,54 @@
 import numpy as np
+import pytest
+from matplotlib.colors import SymLogNorm
 
 import visualize_gid_results as viz
-from kratos_visualization_tools.gid.drawing import draw_element_mesh
+from kratos_visualization_tools.gid.drawing import color_normalization, draw_element_mesh
 
 from conftest import (
     write_mesh,
     write_results,
 )
+
+
+def test_symmetric_log_normalization_supports_signed_and_zero_values():
+    norm = color_normalization("symlog", None, -100.0, 100.0)
+    assert isinstance(norm, SymLogNorm)
+    assert norm.linthresh == 1.0
+    np.testing.assert_allclose(norm([-100.0, 0.0, 100.0]), [0.0, 0.5, 1.0])
+    assert color_normalization("symlog", None, 0.0, 0.0).linthresh == 1.0
+
+
+@pytest.mark.parametrize("threshold", [0.0, -1.0, float("nan"), float("inf"), "invalid"])
+def test_symmetric_log_rejects_invalid_thresholds(threshold):
+    with pytest.raises(ValueError, match="positive finite"):
+        color_normalization("symlog", threshold, -1.0, 1.0)
+
+
+def test_static_symmetric_log_uses_requested_threshold(tmp_path, monkeypatch):
+    from matplotlib.axes import Axes
+
+    mesh_path = tmp_path / "model.post.msh"
+    write_mesh(mesh_path)
+    nodes, triangles, _, _, _ = viz.parse_post_msh(mesh_path)
+    norms = []
+    original = Axes.tripcolor
+
+    def capture_norm(axis, *args, **kwargs):
+        norms.append(kwargs["norm"])
+        return original(axis, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "tripcolor", capture_norm)
+    path = tmp_path / "symlog.png"
+    viz.render_plot_static(
+        nodes, triangles, {1: np.array([-100.0]), 2: np.array([0.0]), 3: np.array([100.0])},
+        "PRESSURE", 1, "Scalar", "magnitude", "trace", set(), path, None,
+        color_scale="symlog", color_linthresh=0.25,
+    )
+    assert path.is_file()
+    assert isinstance(norms[0], SymLogNorm)
+    assert norms[0].linthresh == 0.25
+    np.testing.assert_allclose(norms[0]([-100.0, 0.0, 100.0]), [0.0, 0.5, 1.0])
 
 
 def test_legacy_class_patch_reaches_all_rendering_imports(monkeypatch):

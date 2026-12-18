@@ -248,8 +248,20 @@ profile, and inspection calculations as the existing comparison viewer.
 Isolines are enabled initially in comparison mode, including from the workflow
 chooser; `--isolines` controls their initial visibility for single solutions.
 Its Matplotlib toolbar supplies pan/zoom without triggering coordinate inspection.
-Single-solution color ranges remain automatic; `--vmin` and `--vmax` are
-accepted with `--gui` only in comparison mode.
+Single-solution color ranges remain automatic outside playback; `--vmin` and
+`--vmax` are accepted with `--gui` only in comparison mode.
+
+Both desktop viewers provide a **Color scale** selector: `linear` (default) or
+`symlog` (symmetric logarithmic). The latter supports negative values and zero.
+Its **Linear threshold** sets the positive half-width of the linear region
+around zero; leave it blank and click **Apply threshold** for an automatic
+threshold of 1% of the largest absolute color-range limit. The range is shared
+during playback and between comparison solutions.
+The scale and threshold are saved in visualization settings. Isoline levels
+remain evenly spaced in the original result units.
+
+For command-line and static plots, use `--color-scale symlog` and optionally
+`--color-linthresh 0.01`. Omitting the threshold uses the automatic value.
 
 ## Input files
 

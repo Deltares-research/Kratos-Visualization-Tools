@@ -23,6 +23,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from .calculations import project_element_to_nodes
 from .comparison import ComparisonViewer
 from .config import apply_visualization_settings, load_visualization_settings, parse_profile_path
+from .drawing import color_normalization
 from .exports import export_line_csv_from_json
 from .models import ActiveSubmodelPart
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, parse_submodelpart_entities, scan_result_headers
@@ -103,6 +104,10 @@ def main():
     )
     parser.add_argument("--vmin", type=float, default=None, help="Shared comparison color scale minimum")
     parser.add_argument("--vmax", type=float, default=None, help="Shared comparison color scale maximum")
+    parser.add_argument("--color-scale", choices=["linear", "symlog"], default="linear",
+                        help="Field color scaling (default: linear)")
+    parser.add_argument("--color-linthresh", type=float, default=None,
+                        help="Positive symmetric-log linear threshold (default: 1%% of maximum absolute color limit)")
     parser.add_argument(
         "--inspection-method",
         choices=["nearest", "idw"],
@@ -156,6 +161,10 @@ def main():
             raise ValueError("Single-solution settings cannot be used with --compare.")
 
     validate_gui()
+    try:
+        color_normalization(args.color_scale, args.color_linthresh, 0.0, 1.0)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.gui and not args.compare and (args.vmin is not None or args.vmax is not None):
         parser.error("--gui manual color ranges are comparison-only; omit --vmin/--vmax")
     if args.extract_json:
@@ -211,6 +220,8 @@ def main():
             "isoline_labels": args.isoline_labels,
             "contour_levels": args.contour_levels,
             "colormap": args.colormap,
+            "color_scale": args.color_scale,
+            "color_linthresh": args.color_linthresh,
             "comparison_style": args.comparison_style,
             "show_mesh": args.initial_show_mesh,
             "show_gradient": args.initial_show_gradient,
@@ -271,6 +282,8 @@ def main():
             contour_levels=args.contour_levels,
             show_isoline_labels=args.isoline_labels,
             profile_path=profile_path,
+            color_scale=args.color_scale,
+            color_linthresh=args.color_linthresh,
             **({
                 "initial_show_mesh": args.initial_show_mesh,
                 "initial_show_isolines": args.initial_show_isolines,
@@ -395,6 +408,8 @@ def main():
             solution_paths=solution_paths,
             initial_show_deformation=args.initial_show_deformation,
             initial_deformation_scale=args.initial_deformation_scale,
+            color_scale=args.color_scale,
+            color_linthresh=args.color_linthresh,
             **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
         )
     else:
@@ -437,4 +452,6 @@ def main():
             contour_levels=args.contour_levels,
             show_isoline_labels=args.isoline_labels,
             profile_path=profile_path,
+            color_scale=args.color_scale,
+            color_linthresh=args.color_linthresh,
         )

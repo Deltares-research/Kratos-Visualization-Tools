@@ -16,7 +16,7 @@ from matplotlib.widgets import TextBox
 from .calculations import build_node_arrays, calculate_shared_scale, calculate_symmetric_scale, interpolate_scalar_field, sample_profile_path_from_triangulation, sample_scalar_at_points
 from .models import SolutionData, parse_result_step
 from .parsing import detect_profile_nodes
-from .drawing import draw_element_mesh, draw_scalar_isolines, draw_triangulation_boundary
+from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines, draw_triangulation_boundary
 from .sections import SectionNodes
 from .results import compare_result_names, load_result_values, load_solution_field
 
@@ -53,7 +53,12 @@ class ComparisonViewer:
         initial_show_isolines: bool = True,
         initial_show_isoline_labels: bool = False,
         profile_path: Optional[Sequence[Tuple[float, float]]] = None,
+        color_scale: str = "linear",
+        color_linthresh: Optional[float] = None,
     ):
+        color_normalization(color_scale, color_linthresh, 0.0, 1.0)
+        self.color_scale = color_scale
+        self.color_linthresh = color_linthresh
         self.solutions = (first, second)
         self.common_names, self.first_only, self.second_only = compare_result_names(first.headers, second.headers)
         if not self.common_names:
@@ -372,7 +377,7 @@ class ComparisonViewer:
             self._show_comparison_error(exc)
             return
 
-        norm = Normalize(vmin=self.vmin, vmax=self.vmax)
+        norm = color_normalization(self.color_scale, self.color_linthresh, self.vmin, self.vmax)
         first_field, second_field = self.fields
         plot_cmap, plot_label = self._draw_comparison_fields(norm, first_field, second_field)
         self._draw_comparison_overlays(first_field, second_field)
@@ -777,6 +782,8 @@ class ComparisonViewer:
             "style": self.current_style,
             "inspection_method": self.inspection_method,
             "colormap": self.current_colormap,
+            "color_scale": self.color_scale,
+            "color_linthresh": self.color_linthresh,
             "vmin": self.vmin,
             "vmax": self.vmax,
             "show_mesh": self.show_mesh,

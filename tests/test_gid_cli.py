@@ -164,6 +164,8 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
                 "show_profile": True,
                 "show_isoline_labels": True,
                 "colormap": "plasma",
+                "color_scale": "symlog",
+                "color_linthresh": 0.05,
             }
         ),
         encoding="utf-8",
@@ -189,6 +191,8 @@ def test_main_loads_single_visualization_settings(tmp_path, monkeypatch):
     assert captured["initial_show_gradient"]
     assert captured["initial_show_mesh"]
     assert captured["initial_colormap"] == "plasma"
+    assert captured["color_scale"] == "symlog"
+    assert captured["color_linthresh"] == 0.05
     assert captured["show_profile"]
 
 
@@ -215,6 +219,8 @@ def test_main_loads_comparison_visualization_settings(tmp_path, monkeypatch):
                 "style": "difference",
                 "inspection_method": "idw",
                 "colormap": "cividis",
+                "color_scale": "symlog",
+                "color_linthresh": 0.125,
                 "show_profile": True,
                 "show_domain_edge": False,
                 "vmin": -1.0,
@@ -242,6 +248,8 @@ def test_main_loads_comparison_visualization_settings(tmp_path, monkeypatch):
     assert captured["style"] == "difference"
     assert captured["inspection_method"] == "idw"
     assert captured["colormap"] == "cividis"
+    assert captured["color_scale"] == "symlog"
+    assert captured["color_linthresh"] == 0.125
     assert captured["show_profile"]
     assert not captured["show_domain_edge"]
     assert captured["vmin"] == -1.0
@@ -267,6 +275,7 @@ def test_main_dispatches_comparison_and_replaces_non_common_result(tmp_path, mon
             "visualize_gid_results.py", "first", "--compare", "second",
             "--result", "TEMPERATURE", "--comparison-style", "difference",
             "--inspection-method", "idw", "--colormap", "cividis",
+            "--color-scale", "symlog", "--color-linthresh", "0.1",
         ],
     )
 
@@ -276,6 +285,8 @@ def test_main_dispatches_comparison_and_replaces_non_common_result(tmp_path, mon
     assert captured["style"] == "difference"
     assert captured["inspection_method"] == "idw"
     assert captured["colormap"] == "cividis"
+    assert captured["color_scale"] == "symlog"
+    assert captured["color_linthresh"] == 0.1
     assert "not common" in capsys.readouterr().out
 
 

@@ -17,6 +17,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure
 
 from .config import parse_profile_path
+from .drawing import color_normalization
 from .models import TENSOR_COMPONENTS, VECTOR_COMPONENTS
 from .mesh_quality import QUALITY_METRICS
 from .parsing import detect_profile_nodes, load_values, scan_result_headers
@@ -351,6 +352,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             lambda value: self.run_action(lambda: self.change("contour_levels", value)))
         self.colormap = self.combo("Colormap", self.viewer.colormaps,
                                    lambda value: self.change("current_colormap", value))
+        self.add_color_scale_controls()
         self.wall = self.combo("Profile wall", [], self.select_profile_wall)
         self.wall.setToolTip("Choose wall geometry for exact wall values or soil-field sampling.")
         self.profile_values_source = self.combo(
@@ -399,6 +401,28 @@ class GidMainWindow(QtWidgets.QMainWindow):
         widget.currentTextChanged.connect(lambda value: self.run_action(lambda: callback(value)))
         self.form.addRow(label, widget)
         return widget
+
+    def add_color_scale_controls(self):
+        self.color_scale = self.combo(
+            "Color scale", ("linear", "symlog"),
+            lambda value: self.change("color_scale", value))
+        self.color_linthresh = QtWidgets.QLineEdit()
+        self.color_linthresh.setPlaceholderText("auto (1% of range)")
+        self.form.addRow("Linear threshold", self.color_linthresh)
+        self.button("Apply threshold", self.apply_color_linthresh)
+
+    def apply_color_linthresh(self):
+        text = self.color_linthresh.text().strip()
+        threshold = float(text) if text else None
+        color_normalization(self.viewer.color_scale, threshold, 0.0, 1.0)
+        self.change("color_linthresh", threshold)
+
+    def sync_color_scale_controls(self):
+        self.set_combo(self.color_scale, ("linear", "symlog"), self.viewer.color_scale)
+        self.color_linthresh.setEnabled(self.viewer.color_scale == "symlog")
+        if not self.color_linthresh.hasFocus():
+            value = self.viewer.color_linthresh
+            self.color_linthresh.setText("" if value is None else str(value))
 
     def button(self, label, callback):
         widget = QtWidgets.QPushButton(label)
@@ -564,6 +588,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             widget.setValue(value)
             widget.blockSignals(False)
         self.set_combo(self.colormap, v.colormaps, v.current_colormap)
+        self.sync_color_scale_controls()
         self.wall.blockSignals(True)
         self.wall.clear()
         self.wall.addItem("None (geometric profile)", None)

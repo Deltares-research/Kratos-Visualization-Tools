@@ -20,7 +20,7 @@ from .exports import build_output_path, build_result_export_path
 from .models import ActiveSubmodelPart, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS, ViewState, parse_result_step
 from .mesh_quality import element_quality, tetrahedron_quality
 from .parsing import detect_profile_nodes, load_values, parse_post_msh, scan_result_headers
-from .drawing import draw_element_mesh, draw_scalar_isolines
+from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines
 from .results import load_result_values, pick_step
 from .sections import SectionNodes, tetrahedral_section
 
@@ -58,7 +58,12 @@ class InteractiveViewer:
         initial_show_deformation: bool = False,
         initial_deformation_scale: float = 1.0,
         calculated_fields: Optional[Dict[str, str]] = None,
+        color_scale: str = "linear",
+        color_linthresh: Optional[float] = None,
     ):
+        color_normalization(color_scale, color_linthresh, 0.0, 1.0)
+        self.color_scale = color_scale
+        self.color_linthresh = color_linthresh
         self.calculated_fields = dict(calculated_fields or {})
         self.headers = self._calculated_headers(headers)
         self.res_path = res_path
@@ -676,6 +681,7 @@ class InteractiveViewer:
                 vmax = vmin + 1e-12
         if self.animation_scale is not None:
             vmin, vmax = self.animation_scale
+        norm = color_normalization(self.color_scale, self.color_linthresh, vmin, vmax)
 
         result_tri = finite_result_triangulation(self.tri, scalar)
         if result_tri is not None and np.any(valid) and self.active_filter is None and (
@@ -686,8 +692,7 @@ class InteractiveViewer:
                 scalar,
                 shading="gouraud",
                 cmap=self.current_colormap,
-                vmin=vmin,
-                vmax=vmax,
+                norm=norm,
             )
             self.colorbars.append(
                 self.fig.colorbar(tpc, ax=self.ax0, label=self._current_value_label(result_type))
@@ -699,8 +704,7 @@ class InteractiveViewer:
                 c=scalar[valid],
                 s=8,
                 cmap=self.current_colormap,
-                vmin=vmin,
-                vmax=vmax,
+                norm=norm,
             )
             self.colorbars.append(
                 self.fig.colorbar(sc, ax=self.ax0, label=self._current_value_label(result_type))
@@ -925,11 +929,11 @@ class InteractiveViewer:
 
     def _render_mesh_quality(self):
         polygons, values, omitted = self._mesh_quality_data()
+        vmin, vmax = self.animation_scale or (min(values), max(values))
+        norm = color_normalization(self.color_scale, self.color_linthresh, vmin, vmax)
         collection = PolyCollection(
-            polygons, array=np.asarray(values), cmap=self.current_colormap,
+            polygons, array=np.asarray(values), cmap=self.current_colormap, norm=norm,
             edgecolors="black" if self.show_quality_mesh_lines else "none", linewidths=0.3)
-        if self.animation_scale is not None:
-            collection.set_clim(*self.animation_scale)
         self.ax0.add_collection(collection, autolim=False)
         median = float(np.median(values))
         omitted_label = f", {omitted} undefined omitted" if omitted else ""
@@ -1632,6 +1636,8 @@ class InteractiveViewer:
             "show_isoline_labels": self.show_isoline_labels,
             "show_profile": self.show_profile,
             "colormap": self.current_colormap,
+            "color_scale": self.color_scale,
+            "color_linthresh": self.color_linthresh,
             "active_submodelpart": self.active_filter.name if self.active_filter else None,
             "calculated_fields": self.calculated_fields,
         }

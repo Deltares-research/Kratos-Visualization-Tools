@@ -12,27 +12,53 @@ from .calculations import compute_nodal_gradient, tensor_component, vector_compo
 from .models import ResultHeader, TENSOR_COMPONENTS, VECTOR_COMPONENTS
 
 
-FUNCTIONS = ("abs", "mag", "sqrt", "min", "max", "grad", "grad_x", "grad_y")
+FUNCTIONS = ("abs", "mag", "sqrt", "median", "min", "max", "grad", "grad_x", "grad_y")
+COORDINATES = ("X", "Y")
+RESERVED_NAMES = frozenset(name.casefold() for name in FUNCTIONS + COORDINATES)
 TENSOR_ATTRIBUTES = TENSOR_COMPONENTS + ("zz", "yz", "zy", "xz", "zx")
 Array = NDArray[np.float64]
 
 
+def _parse_formula(text: str) -> ast.Module:
+    if not isinstance(text, str) or not text.strip() or len(text) > 10000:
+        raise ValueError("Enter a formula of at most 10000 characters.")
+    try:
+        tree = ast.parse(text.strip(), mode="exec")
+    except (SyntaxError, RecursionError) as error:
+        raise ValueError(f"Invalid formula: {error}") from error
+    if not tree.body:
+        raise ValueError("Enter an expression or assignments.")
+    if len(list(ast.walk(tree))) > 1000:
+        raise ValueError("The formula is too complex.")
+    return tree
+
+
 class FieldExpression:
     def __init__(self, text: str, headers: Sequence[ResultHeader]):
-        if not isinstance(text, str) or not text.strip() or len(text) > 2000:
-            raise ValueError("Enter a formula of at most 2000 characters.")
-        try:
-            self.tree = ast.parse(text, mode="eval")
-        except (SyntaxError, RecursionError) as error:
-            raise ValueError(f"Invalid formula: {error}") from error
-        if len(list(ast.walk(self.tree))) > 200:
-            raise ValueError("The formula is too complex.")
+        self.tree = _parse_formula(text)
         self.text = text
         self.names = {header.name.casefold(): header.name for header in headers}
         self.dependencies: set[str] = set()
-        self._validate(self.tree.body)
-        if not self.dependencies:
-            raise ValueError("The formula must reference at least one result field.")
+        self.coordinates: set[str] = set()
+        self.variables: set[str] = set()
+        self.statements: list[tuple[str | None, ast.expr]] = []
+        for index, statement in enumerate(self.tree.body):
+            if (isinstance(statement, ast.Assign) and len(statement.targets) == 1
+                    and isinstance(statement.targets[0], ast.Name)):
+                name = statement.targets[0].id.casefold()
+                if name in RESERVED_NAMES or name in self.names or name in self.variables:
+                    raise ValueError(
+                        f"Variable name '{statement.targets[0].id}' is reserved or already defined.")
+                self._validate(statement.value)
+                self.variables.add(name)
+                self.statements.append((name, statement.value))
+            elif isinstance(statement, ast.Expr) and index == len(self.tree.body) - 1:
+                self._validate(statement.value)
+                self.statements.append((None, statement.value))
+            else:
+                raise ValueError("Use simple assignments and a final expression or assignment.")
+        if not self.dependencies and not self.coordinates:
+            raise ValueError("The formula must reference at least one result field or coordinate.")
         self.locations = {
             name: ("OnNodes" if any(h.name == name and h.location == "OnNodes"
                                   for h in headers) else "OnGaussPoints")
@@ -40,7 +66,7 @@ class FieldExpression:
         }
         sets = [{h.step for h in headers if h.name == name and
                  h.location == self.locations[name]} for name in self.dependencies]
-        self.steps = sorted(set.intersection(*sets))
+        self.steps = sorted(set.intersection(*sets) if sets else {h.step for h in headers})
 
     def _field(self, name: str) -> str:
         if name.casefold() not in self.names:
@@ -60,7 +86,11 @@ class FieldExpression:
             if not finite:
                 raise ValueError("Only finite numeric constants are supported.")
         elif isinstance(node, ast.Name):
-            self._field(node.id)
+            name = node.id.casefold()
+            if name in ("x", "y"):
+                self.coordinates.add(name)
+            elif name not in self.variables:
+                self._field(node.id)
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             self._field(node.value.id)
             if node.attr not in TENSOR_ATTRIBUTES + VECTOR_COMPONENTS:
@@ -87,6 +117,8 @@ class FieldExpression:
         self, node_ids: Sequence[int],
         loader: Callable[[str, str], tuple[str, dict[int, Array]]],
         tri,
+        *,
+        coordinates: Array | None = None,
     ) -> dict[int, Array]:
         fields = {}
         for name in self.dependencies:
@@ -105,6 +137,15 @@ class FieldExpression:
         valid = np.ones(len(node_ids), dtype=bool)
         for _, array in fields.values():
             valid &= np.isfinite(array).all(axis=1)
+        coordinate_values = {}
+        if self.coordinates:
+            if (coordinates is None or coordinates.ndim != 2 or
+                    coordinates.shape[0] != len(node_ids) or coordinates.shape[1] < 2):
+                raise ValueError("Nodal coordinates must be aligned with the formula's node IDs.")
+            for name in self.coordinates:
+                array = coordinates[:, 0 if name == "x" else 1]
+                coordinate_values[name] = array
+                valid &= np.isfinite(array)
         if not valid.any():
             raise ValueError("The input fields have no common finite nodal values.")
 
@@ -126,10 +167,17 @@ class FieldExpression:
                 raise ValueError("Select a vector component or use abs(vector) / mag(vector).")
             return np.broadcast_to(value, (len(node_ids),)).copy()
 
+        variables = {}
+
         def evaluate(node):
             if isinstance(node, ast.Constant):
                 return float(node.value)
             if isinstance(node, ast.Name):
+                name = node.id.casefold()
+                if name in variables:
+                    return variables[name]
+                if name in coordinate_values:
+                    return coordinate_values[name]
                 return field_value(node.id)
             if isinstance(node, ast.Attribute):
                 return field_value(node.value.id, node.attr)
@@ -157,6 +205,12 @@ class FieldExpression:
                 if np.any(value[valid] < 0):
                     raise ValueError("Square root of a negative value in the formula.")
                 return np.sqrt(value, out=np.full_like(value, np.nan), where=valid)
+            if function == "median":
+                value = scalar(value)
+                samples = value[valid & np.isfinite(value)]
+                if not samples.size:
+                    raise ValueError("median has no finite values at valid nodes.")
+                return float(np.median(samples))
             if function in ("min", "max"):
                 operation = np.minimum if function == "min" else np.maximum
                 return operation(scalar(value), scalar(evaluate(node.args[1])))
@@ -169,7 +223,11 @@ class FieldExpression:
 
         try:
             with np.errstate(over="raise", invalid="ignore"):
-                result = scalar(evaluate(self.tree.body))
+                for name, node in self.statements:
+                    value = evaluate(node)
+                    if name is not None:
+                        variables[name] = value
+                result = scalar(value)
         except FloatingPointError as error:
             raise ValueError("Numeric overflow in the formula.") from error
         if np.any(np.isinf(result)) or not np.isfinite(result[valid]).any():
@@ -183,23 +241,22 @@ def calculated_headers(headers: Sequence[ResultHeader], definitions: dict[str, s
     original = [header for header in headers if header.header_line >= 0]
     result = list(original)
     for name, formula in definitions.items():
-        if (not name.isidentifier() or name in FUNCTIONS or
+        if (not name.isidentifier() or name.casefold() in RESERVED_NAMES or
                 name.casefold() in {header.name.casefold() for header in original}):
             raise ValueError(f"Invalid or conflicting calculated-field name '{name}'.")
-        try:
-            tree = ast.parse(formula, mode="eval")
-        except (SyntaxError, RecursionError) as error:
-            raise ValueError(f"Invalid formula for '{name}': {error}") from error
+        tree = _parse_formula(formula)
         functions = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        variables = {node.id.casefold() for node in ast.walk(tree)
+                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
         inputs = {node.id.casefold() for node in ast.walk(tree)
-                  if isinstance(node, ast.Name) and id(node) not in functions}
+                  if isinstance(node, ast.Name) and id(node) not in functions
+                  and node.id.casefold() not in variables | {"x", "y"}}
         available = {header.name.casefold() for header in original}
+        placeholder = [ResultHeader(field, 0, "Scalar", "OnNodes", None, 0)
+                       for field in inputs - available]
+        expression = FieldExpression(formula, original + placeholder)
         if not inputs <= available:
-            placeholder = [ResultHeader(field, 0, "Scalar", "OnNodes", None, 0)
-                           for field in inputs]
-            FieldExpression(formula, placeholder)
             continue
-        expression = FieldExpression(formula, original)
         result.extend(ResultHeader(name, step, "Scalar", "OnNodes", None, -1)
                       for step in expression.steps)
     return result

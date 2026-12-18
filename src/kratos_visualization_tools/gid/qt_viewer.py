@@ -25,7 +25,7 @@ from .parsing import detect_profile_nodes, load_values, scan_result_headers
 from .calculations import build_scalar_field_from_values, ordered_line_components, project_element_to_nodes, sample_scalar_at_points
 from .viewer import InteractiveViewer
 from .profile_bundle import save_profile_bundle
-from .expressions import FieldExpression, FUNCTIONS, TENSOR_ATTRIBUTES
+from .expressions import COORDINATES, FieldExpression, FUNCTIONS, RESERVED_NAMES, TENSOR_ATTRIBUTES
 from .sections import SectionNodes
 from .results import resolve_mesh_result_paths
 
@@ -483,9 +483,11 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def define_calculated_field(self, name, formula):
         original = [header for header in self.viewer.headers if header.header_line >= 0]
-        if (not name.isidentifier() or name in FUNCTIONS or
+        if (not name.isidentifier() or name.casefold() in RESERVED_NAMES or
                 any(header.name.casefold() == name.casefold() for header in original)):
-            raise ValueError("Choose a unique field name (letters, digits and underscores).")
+            raise ValueError(
+                "Choose a unique field name (letters, digits and underscores; "
+                "not X, Y or a function name).")
         if any(key != name and key.casefold() == name.casefold()
                for key in self.viewer.calculated_fields):
             raise ValueError("A calculated field with this name already exists.")
@@ -499,6 +501,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             self.viewer.node_ids,
             lambda source, location: self.viewer._load_cached_values(source, step, location),
             self.viewer.tri,
+            coordinates=self.viewer.pts,
         )
         self._stop_playback()
         v = self.viewer
@@ -839,7 +842,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         super().__init__(window)
         self.window = window
         self.setWindowTitle("Calculated field")
-        self.resize(580, 380)
+        self.resize(660, 650)
         layout = QtWidgets.QFormLayout(self)
         self.name = QtWidgets.QComboBox()
         self.name.setEditable(True)
@@ -850,12 +853,16 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
             default_name, window.viewer.calculated_fields.get(default_name, "")))
         self.name.setCurrentText(name)
         layout.addRow("Field name", self.name)
-        self.formula = QtWidgets.QLineEdit()
-        self.formula.setText(formula)
-        self.formula.setPlaceholderText("max(abs(WATER_PRESSURE), STRESS.xx)")
+        self.formula = QtWidgets.QPlainTextEdit()
+        self.formula.setMinimumHeight(120)
+        self.formula.setPlainText(formula)
+        self.formula.setPlaceholderText(
+            "A = abs(WATER_PRESSURE)\nIND = A / median(A)")
         layout.addRow("Formula", self.formula)
         self.input = QtWidgets.QComboBox()
-        self.input.addItems(sorted({h.name for h in window.viewer.headers if h.header_line >= 0}))
+        self.input.addItems(list(COORDINATES) + sorted({
+            h.name for h in window.viewer.headers
+            if h.header_line >= 0 and h.name.casefold() not in ("x", "y")}))
         self.component = QtWidgets.QComboBox()
         self.input.currentTextChanged.connect(self._components)
         self._components()
@@ -869,14 +876,17 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         for index, token in enumerate(("+", "-", "*", "/", "(", ")") + FUNCTIONS):
             button = QtWidgets.QPushButton(token)
             button.clicked.connect(
-                lambda checked=False, text=token: self.formula.insert(
+                lambda checked=False, text=token: self.formula.insertPlainText(
                     text + "(" if text in FUNCTIONS else text))
             grid.addWidget(button, index // 5, index % 5)
         layout.addRow(operations)
         help_text = QtWidgets.QLabel(
             "Result names are case-insensitive. Use STRESS.xx, STRESS.yy or STRESS.trace.\n"
+            "X / Y: undeformed mesh coordinates. Assign variables on separate lines;\n"
+            "the last line's value is displayed under Field name.\n"
             "abs / mag: scalar absolute value or vector magnitude.\n"
             "sqrt: square root of a non-negative scalar.\n"
+            "median(expr): one median over valid nodes, applied to all valid nodes.\n"
             "min(a,b) / max(a,b): pointwise. grad: magnitude; grad_x / grad_y: components.\n"
             "Inputs use the same step; Gauss-point data is projected to nodes.\n"
             "Calculated fields produce scalars. Units are not converted automatically.")
@@ -903,12 +913,12 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
 
     def _select_definition(self, name):
         if name in self.window.viewer.calculated_fields:
-            self.formula.setText(self.window.viewer.calculated_fields[name])
+            self.formula.setPlainText(self.window.viewer.calculated_fields[name])
         self._remember_draft()
 
     def _remember_draft(self):
         self.window._calculated_field_draft = (
-            self.name.currentText(), self.formula.text())
+            self.name.currentText(), self.formula.toPlainText())
 
     @staticmethod
     def _validate_formula_file(data):
@@ -924,7 +934,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
     def save_formula(self):
         try:
             name, formula = self._validate_formula_file({
-                "name": self.name.currentText(), "formula": self.formula.text()})
+                "name": self.name.currentText(), "formula": self.formula.toPlainText()})
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, "Save calculated field", f"{name}.json", "JSON files (*.json)")
             if not filename:
@@ -949,7 +959,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, "Calculated field", f"Could not load formula: {error}")
             return
         self.name.setCurrentText(name)
-        self.formula.setText(formula)
+        self.formula.setPlainText(formula)
         self._remember_draft()
 
     def done(self, result):
@@ -957,8 +967,9 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         super().done(result)
 
     def _components(self):
-        result_type = next(h.result_type.lower() for h in self.window.viewer.headers
-                           if h.name == self.input.currentText())
+        name = self.input.currentText()
+        result_type = ("scalar" if name in COORDINATES else next(
+            h.result_type.lower() for h in self.window.viewer.headers if h.name == name))
         self.component.clear()
         self.component.addItems(
             list(TENSOR_ATTRIBUTES) if result_type == "matrix" else
@@ -966,14 +977,14 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
 
     def _insert_input(self):
         component = self.component.currentText()
-        self.formula.insert(self.input.currentText() +
-                            ("." + component if component not in ("scalar", "whole vector") else ""))
+        self.formula.insertPlainText(self.input.currentText() +
+                                     ("." + component if component not in ("scalar", "whole vector") else ""))
         self.formula.setFocus()
 
     def _apply(self):
         self._remember_draft()
         if self.window.run_action(lambda: self.window.define_calculated_field(
-                self.name.currentText().strip(), self.formula.text().strip())):
+                self.name.currentText().strip(), self.formula.toPlainText().strip())):
             self.accept()
 
 

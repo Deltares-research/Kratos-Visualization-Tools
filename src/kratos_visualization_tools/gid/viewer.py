@@ -1065,6 +1065,7 @@ class InteractiveViewer:
                     lambda name, source_location: self._load_cached_values(
                         name, step, source_location),
                     self.tri,
+                    coordinates=self.pts,
                 )
                 self.result_cache[key] = ("Scalar", values)
                 return self.result_cache[key]

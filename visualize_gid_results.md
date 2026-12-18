@@ -96,7 +96,10 @@ unavailable in a stage rather than mixing different fields on one scale.
 In the single-solution or folder desktop viewer, click **New field…** to open
 the **Calculated field** popup. Enter a unique field name and a formula.
 Use the input/component selectors and **Insert input**, or type directly.
-**Apply** evaluates the formula and selects the new scalar result.
+The editor accepts one expression or several assignments on separate lines.
+**Apply** evaluates them in order and selects the last line's value as the new
+scalar result, displayed under **Field name**. Intermediate variables remain
+local to that formula.
 To edit a definition, select its name in the popup.
 Reopening the popup restores the last field name and formula, including failed
 or unapplied formulas, for correction. Changing to a new name retains the
@@ -123,12 +126,37 @@ sqrt(abs(WATER_PRESSURE))
 grad(WATER_PRESSURE)
 grad_x(STRESS.xx) + grad_y(STRESS.yy)
 abs(DISPLACEMENT)
+X + 2 * Y
 ```
+
+For example, enter `IND` as **Field name** and use this multiline formula
+(replace the input names with those in your files):
+
+```text
+HESS_S = (grad(grad_x(CAUCHY_STRESS_TENSOR.xx))
+          + grad(grad_y(CAUCHY_STRESS_TENSOR.xx))
+          + grad(grad_x(CAUCHY_STRESS_TENSOR.yy))
+          + grad(grad_y(CAUCHY_STRESS_TENSOR.yy))
+          + grad(grad_x(CAUCHY_STRESS_TENSOR.xy))
+          + grad(grad_y(CAUCHY_STRESS_TENSOR.xy)))
+WALL_C = 1/(WALL_DISTANCE+0.25)
+IND = max(HESS_S/median(HESS_S), WALL_C/median(WALL_C))
+```
+
+Assignments can use previously defined variables, not forward references.
+Variable names are case-insensitive, must be unique, and cannot replace original
+result fields, `X`, `Y`, or function names. The last line can also be a bare
+expression. Parentheses allow a long expression to span several lines.
+JSON formula files and saved settings preserve the complete multiline text.
 
 Supported operations are `+`, `-`, `*`, `/`, unary signs and parentheses.
 `abs` and `mag` return scalar absolute value or vector magnitude.
 `sqrt` returns the square root of a scalar; negative inputs produce an error.
 `min(a,b)` and `max(a,b)` operate pointwise, not over the whole mesh.
+`median(expr)` computes one median over the common valid input nodes with finite
+expression values and broadcasts it to all valid nodes. It is recomputed for
+each step and mesh/stage, not over the playback timeline. No finite samples or
+division by a zero median produces an error.
 `grad` returns the gradient magnitude; `grad_x` and `grad_y` return its
 components using the existing nodal-gradient calculation.
 Vector components are `.x`, `.y`, `.z`, `.magnitude`; tensors support
@@ -136,13 +164,18 @@ Vector components are `.x`, `.y`, `.z`, `.magnitude`; tensors support
 `.trace` and `.magnitude`. Component availability depends on the stored data.
 Bare tensor fields require an explicit component/reduction; vector arithmetic
 requires a component or magnitude. Result names are case-insensitive.
+`X` and `Y` are the original, undeformed nodal x/y coordinates, also available
+in the input selector. They can be used without a result field; coordinate-only
+formulas are available at all original result steps. In 3D sections they still
+refer to the original x/y coordinates, not necessarily the displayed axes.
 
 Inputs are aligned by node ID and evaluated at the same time step.
 Nodal input is preferred; Gauss-point fields are projected to nodes with the
 existing projection before combining them. Only common input steps appear.
 Missing nodal samples are excluded; division by zero, invalid formulas and
 unusable gradients produce an error. Units are not checked or converted.
-Formulas reference original GiD fields, not other calculated fields.
+Formulas reference original GiD fields, coordinates and their own intermediate
+variables, not other calculated fields.
 
 Calculated fields support profiles, isolines, inspection, gradient display,
 CSV profile exports and **Open in plotter**. Definitions persist across folder

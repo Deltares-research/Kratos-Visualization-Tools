@@ -333,8 +333,8 @@ def test_calculated_field_popup_profile_and_settings(window, tmp_path):
     dialog.name.setCurrentText("DOUBLED")
     dialog.input.setCurrentText("PRESSURE")
     dialog._insert_input()
-    assert dialog.formula.text() == "PRESSURE"
-    dialog.formula.setText("max(abs(pressure * 2), 0)")
+    assert dialog.formula.toPlainText() == "PRESSURE"
+    dialog.formula.setPlainText("max(abs(pressure * 2), 0)")
     dialog._apply()
     assert dialog.result() == QtWidgets.QDialog.DialogCode.Accepted
     v = window.viewer
@@ -361,14 +361,49 @@ def test_calculated_field_sqrt_button_applies_formula(window):
     dialog.name.setCurrentText("ROOT")
     buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
     buttons["sqrt"].click()
-    dialog.formula.insert("PRESSURE)")
-    assert dialog.formula.text() == "sqrt(PRESSURE)"
+    dialog.formula.insertPlainText("PRESSURE)")
+    assert dialog.formula.toPlainText() == "sqrt(PRESSURE)"
     dialog._apply()
     assert window.viewer.calculated_fields["ROOT"] == "sqrt(PRESSURE)"
     values = window.viewer._load_cached_values("ROOT", window.viewer.get_current_step(), "OnNodes")[1]
     original = window.viewer._load_cached_values("PRESSURE", window.viewer.get_current_step(), "OnNodes")[1]
     for node_id in values:
         np.testing.assert_allclose(values[node_id], np.sqrt(original[node_id]))
+
+
+def test_calculated_field_coordinate_inputs_follow_stage_mesh(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("COORDINATE_FIELD")
+    for token in ("X", "Y"):
+        dialog.input.setCurrentText(token)
+        assert dialog.component.currentText() == "scalar"
+        dialog._insert_input()
+        if token == "X":
+            dialog.formula.insertPlainText(" + 2 * ")
+    assert dialog.formula.toPlainText() == "X + 2 * Y"
+    dialog._apply()
+    viewer = window.viewer
+    assert viewer.current_result == "COORDINATE_FIELD"
+    assert window.step.count() == 2
+    second_mesh, second_result = tmp_path / "second.post.msh", tmp_path / "second.post.res"
+    write_second_mesh(second_mesh)
+    write_second_results(second_result)
+    viewer.solution_paths = (
+        (tmp_path / "model.post.msh", viewer.res_path), (second_mesh, second_result))
+    window.sync_controls()
+    window.solution.setCurrentIndex(1)
+    assert viewer.res_path == second_result
+    assert viewer.current_result == "COORDINATE_FIELD"
+    values = viewer._load_cached_values("COORDINATE_FIELD", 1, "OnNodes")[1]
+    np.testing.assert_allclose(
+        [values[node_id][0] for node_id in viewer.node_ids],
+        viewer.pts[:, 0] + 2 * viewer.pts[:, 1])
+    assert not warnings
 
 
 def test_calculated_field_popup_restores_applied_and_failed_drafts(window, monkeypatch):
@@ -379,19 +414,19 @@ def test_calculated_field_popup_restores_applied_and_failed_drafts(window, monke
                         lambda *args: errors.append(args[2]))
     dialog = CalculatedFieldDialog(window)
     dialog.name.setCurrentText("CUSTOM")
-    dialog.formula.setText("abs(PRESSURE)")
+    dialog.formula.setPlainText("abs(PRESSURE)")
     dialog._apply()
     reopened = CalculatedFieldDialog(window)
     assert reopened.name.currentText() == "CUSTOM"
-    assert reopened.formula.text() == "abs(PRESSURE)"
-    reopened.formula.setText("PRESSURE / 0")
+    assert reopened.formula.toPlainText() == "abs(PRESSURE)"
+    reopened.formula.setPlainText("PRESSURE / 0")
     reopened._apply()
     assert errors and "Division by zero" in errors[0]
     reopened.reject()
     corrected = CalculatedFieldDialog(window)
-    assert corrected.formula.text() == "PRESSURE / 0"
+    assert corrected.formula.toPlainText() == "PRESSURE / 0"
     assert window.viewer.calculated_fields == {"CUSTOM": "abs(PRESSURE)"}
-    corrected.formula.setText("PRESSURE * 3")
+    corrected.formula.setPlainText("PRESSURE * 3")
     corrected._apply()
     assert window.viewer.calculated_fields == {"CUSTOM": "PRESSURE * 3"}
 
@@ -402,16 +437,16 @@ def test_calculated_field_popup_retains_unapplied_text_and_can_copy_definition(w
     window.define_calculated_field("ORIGINAL", "PRESSURE * 2")
     dialog = CalculatedFieldDialog(window)
     assert dialog.name.currentText() == "ORIGINAL"
-    assert dialog.formula.text() == "PRESSURE * 2"
+    assert dialog.formula.toPlainText() == "PRESSURE * 2"
     dialog.name.setCurrentText("COPY")
-    assert dialog.formula.text() == "PRESSURE * 2"
-    dialog.formula.setText("PRESSURE +")
+    assert dialog.formula.toPlainText() == "PRESSURE * 2"
+    dialog.formula.setPlainText("PRESSURE +")
     dialog.close()
     reopened = CalculatedFieldDialog(window)
     assert reopened.name.currentText() == "COPY"
-    assert reopened.formula.text() == "PRESSURE +"
+    assert reopened.formula.toPlainText() == "PRESSURE +"
     reopened.name.setCurrentText("ORIGINAL")
-    assert reopened.formula.text() == "PRESSURE * 2"
+    assert reopened.formula.toPlainText() == "PRESSURE * 2"
     reopened.reject()
 
 
@@ -420,24 +455,40 @@ def test_calculated_field_json_round_trip_and_apply(window, tmp_path, monkeypatc
 
     window.define_calculated_field("CUSTOM", "PRESSURE * 2")
     dialog = CalculatedFieldDialog(window)
-    dialog.formula.setText("PRESSURE * 3")
+    formula = ("HESS_S = abs(PRESSURE)\n"
+               "WALL_C = 1/(X+Y+0.25)\n"
+               "IND = max(HESS_S/median(HESS_S), WALL_C/median(WALL_C))")
+    assert isinstance(dialog.formula, QtWidgets.QPlainTextEdit)
+    dialog.formula.setPlainText(formula)
     path = tmp_path / "custom.json"
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                         lambda *args: (str(path), "JSON (*.json)"))
     buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
     buttons["Save formula..."].click()
     assert json.loads(path.read_text(encoding="utf-8")) == {
-        "name": "CUSTOM", "formula": "PRESSURE * 3"}
+        "name": "CUSTOM", "formula": formula}
     dialog.name.setCurrentText("TEMP")
-    dialog.formula.setText("PRESSURE * 4")
+    dialog.formula.setPlainText("PRESSURE * 4")
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
                         lambda *args: (str(path), "JSON (*.json)"))
     buttons["Load formula..."].click()
     assert dialog.name.currentText() == "CUSTOM"
-    assert dialog.formula.text() == "PRESSURE * 3"
+    assert dialog.formula.toPlainText() == formula
     assert window.viewer.calculated_fields["CUSTOM"] == "PRESSURE * 2"
     dialog._apply()
-    assert window.viewer.calculated_fields["CUSTOM"] == "PRESSURE * 3"
+    viewer = window.viewer
+    assert viewer.calculated_fields["CUSTOM"] == formula
+    assert CalculatedFieldDialog(window).formula.toPlainText() == formula
+    settings = viewer.save_current_settings(tmp_path / "settings.json")
+    assert json.loads(settings.read_text())["calculated_fields"]["CUSTOM"] == formula
+    window.move_step(-1)
+    step = viewer.get_current_step()
+    pressure = viewer._load_cached_values("PRESSURE", step, "OnNodes")[1]
+    hess = np.array([abs(pressure[node_id][0]) for node_id in viewer.node_ids])
+    wall = 1 / (viewer.pts[:, 0] + viewer.pts[:, 1] + 0.25)
+    expected = np.maximum(hess / np.median(hess), wall / np.median(wall))
+    values = viewer._load_cached_values("CUSTOM", step, "OnNodes")[1]
+    np.testing.assert_allclose([values[node_id][0] for node_id in viewer.node_ids], expected)
 
 
 @pytest.mark.parametrize("contents", [
@@ -450,7 +501,7 @@ def test_calculated_field_json_rejects_bad_files_without_losing_draft(
 
     dialog = CalculatedFieldDialog(window)
     dialog.name.setCurrentText("DRAFT")
-    dialog.formula.setText("PRESSURE * 2")
+    dialog.formula.setPlainText("PRESSURE * 2")
     path = tmp_path / "bad.json"
     path.write_text(contents, encoding="utf-8")
     warnings = []
@@ -460,7 +511,7 @@ def test_calculated_field_json_rejects_bad_files_without_losing_draft(
                         lambda *args: (str(path), "JSON (*.json)"))
     dialog.load_formula()
     assert warnings
-    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE * 2")
+    assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE * 2")
     assert not window.viewer.calculated_fields
 
 
@@ -469,7 +520,7 @@ def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp
 
     dialog = CalculatedFieldDialog(window)
     dialog.name.setCurrentText("DRAFT")
-    dialog.formula.setText("PRESSURE +")
+    dialog.formula.setPlainText("PRESSURE +")
     warnings = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                         lambda *args: warnings.append(args[2]))
@@ -478,7 +529,7 @@ def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp
     dialog.save_formula()
     dialog.load_formula()
     assert not warnings
-    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE +")
+    assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE +")
     missing = tmp_path / "missing" / "formula.json"
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
                         lambda *args: (str(missing), ""))
@@ -488,7 +539,7 @@ def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp
                         lambda *args: (str(missing), ""))
     dialog.load_formula()
     assert "Could not load formula" in warnings[-1]
-    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE +")
+    assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE +")
 
 
 def test_calculated_field_save_suggests_name_and_json_extension(window, tmp_path, monkeypatch):
@@ -496,7 +547,7 @@ def test_calculated_field_save_suggests_name_and_json_extension(window, tmp_path
 
     dialog = CalculatedFieldDialog(window)
     dialog.name.setCurrentText("CUSTOM")
-    dialog.formula.setText("PRESSURE * 2")
+    dialog.formula.setPlainText("PRESSURE * 2")
     suggested = []
 
     def choose_file(parent, title, filename, file_filter):
@@ -521,7 +572,8 @@ def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_pat
         assert not window.run_action(lambda: window.define_calculated_field("CUSTOM", "PRESSURE / 0"))
         assert window.viewer.calculated_fields == definitions
         assert "Division by zero" in warnings[0]
-        assert window.run_action(lambda: window.define_calculated_field("CUSTOM", "PRESSURE * 3"))
+        formula = "A = PRESSURE * 3\nIND = A"
+        assert window.run_action(lambda: window.define_calculated_field("CUSTOM", formula))
         actual = window.viewer._load_cached_values("CUSTOM", 2, "OnNodes")[1]
         for node_id in expected:
             assert actual[node_id][0] == expected[node_id][0] * 1.5

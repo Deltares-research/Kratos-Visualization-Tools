@@ -6,6 +6,7 @@ remain comparison-only; the single-solution engine retains automatic scaling.
 
 from __future__ import annotations
 
+import json
 import math
 import sys
 from pathlib import Path
@@ -880,6 +881,16 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
             "Calculated fields produce scalars. Units are not converted automatically.")
         help_text.setWordWrap(True)
         layout.addRow(help_text)
+        file_buttons = QtWidgets.QWidget()
+        file_layout = QtWidgets.QHBoxLayout(file_buttons)
+        file_layout.setContentsMargins(0, 0, 0, 0)
+        save_button = QtWidgets.QPushButton("Save formula...")
+        load_button = QtWidgets.QPushButton("Load formula...")
+        save_button.clicked.connect(self.save_formula)
+        load_button.clicked.connect(self.load_formula)
+        file_layout.addWidget(save_button)
+        file_layout.addWidget(load_button)
+        layout.addRow(file_buttons)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Apply |
             QtWidgets.QDialogButtonBox.StandardButton.Close)
@@ -897,6 +908,48 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
     def _remember_draft(self):
         self.window._calculated_field_draft = (
             self.name.currentText(), self.formula.text())
+
+    @staticmethod
+    def _validate_formula_file(data):
+        if not isinstance(data, dict):
+            raise ValueError("Formula JSON must be an object with 'name' and 'formula' strings.")
+        name, formula = data.get("name"), data.get("formula")
+        if not isinstance(name, str) or not name.strip().isidentifier():
+            raise ValueError("Formula name must be a valid identifier.")
+        if not isinstance(formula, str) or not formula.strip():
+            raise ValueError("Formula must be a non-empty string.")
+        return name.strip(), formula
+
+    def save_formula(self):
+        try:
+            name, formula = self._validate_formula_file({
+                "name": self.name.currentText(), "formula": self.formula.text()})
+            filename, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save calculated field", f"{name}.json", "JSON files (*.json)")
+            if not filename:
+                return
+            path = Path(filename)
+            if not path.suffix:
+                path = path.with_suffix(".json")
+            path.write_text(json.dumps({"name": name, "formula": formula}, indent=2) + "\n",
+                            encoding="utf-8")
+        except (OSError, ValueError) as error:
+            QtWidgets.QMessageBox.warning(self, "Calculated field", f"Could not save formula: {error}")
+
+    def load_formula(self):
+        filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Load calculated field", "", "JSON files (*.json)")
+        if not filename:
+            return
+        try:
+            data = json.loads(Path(filename).read_text(encoding="utf-8"))
+            name, formula = self._validate_formula_file(data)
+        except (OSError, ValueError) as error:
+            QtWidgets.QMessageBox.warning(self, "Calculated field", f"Could not load formula: {error}")
+            return
+        self.name.setCurrentText(name)
+        self.formula.setText(formula)
+        self._remember_draft()
 
     def done(self, result):
         self._remember_draft()

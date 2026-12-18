@@ -102,6 +102,14 @@ Reopening the popup restores the last field name and formula, including failed
 or unapplied formulas, for correction. Changing to a new name retains the
 formula so it can be adapted as a copy. Drafts last only for the current viewer
 session; **Save settings…** persists successfully applied definitions.
+Use **Save formula...** to save the current name and formula to a JSON file,
+and **Load formula...** to restore them into the editor. Loading does not
+change the active result until **Apply** is clicked; this also lets you edit a
+formula that refers to fields from another solution. The JSON format is:
+
+```json
+{"name": "DISPLACEMENT_MAGNITUDE", "formula": "mag(DISPLACEMENT)"}
+```
 
 Examples (use result names actually present in your GiD files):
 

@@ -398,6 +398,100 @@ def test_calculated_field_popup_retains_unapplied_text_and_can_copy_definition(w
     reopened.reject()
 
 
+def test_calculated_field_json_round_trip_and_apply(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    window.define_calculated_field("CUSTOM", "PRESSURE * 2")
+    dialog = CalculatedFieldDialog(window)
+    dialog.formula.setText("PRESSURE * 3")
+    path = tmp_path / "custom.json"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(path), "JSON (*.json)"))
+    buttons = {button.text(): button for button in dialog.findChildren(QtWidgets.QPushButton)}
+    buttons["Save formula..."].click()
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "name": "CUSTOM", "formula": "PRESSURE * 3"}
+    dialog.name.setCurrentText("TEMP")
+    dialog.formula.setText("PRESSURE * 4")
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(path), "JSON (*.json)"))
+    buttons["Load formula..."].click()
+    assert dialog.name.currentText() == "CUSTOM"
+    assert dialog.formula.text() == "PRESSURE * 3"
+    assert window.viewer.calculated_fields["CUSTOM"] == "PRESSURE * 2"
+    dialog._apply()
+    assert window.viewer.calculated_fields["CUSTOM"] == "PRESSURE * 3"
+
+
+@pytest.mark.parametrize("contents", [
+    "{", "[]", '{"name": "BAD NAME", "formula": "PRESSURE"}',
+    '{"name": "VALID", "formula": 42}', '{"name": "VALID", "formula": " "}',
+])
+def test_calculated_field_json_rejects_bad_files_without_losing_draft(
+        window, tmp_path, monkeypatch, contents):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("DRAFT")
+    dialog.formula.setText("PRESSURE * 2")
+    path = tmp_path / "bad.json"
+    path.write_text(contents, encoding="utf-8")
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(path), "JSON (*.json)"))
+    dialog.load_formula()
+    assert warnings
+    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE * 2")
+    assert not window.viewer.calculated_fields
+
+
+def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("DRAFT")
+    dialog.formula.setText("PRESSURE +")
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: ("", ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: ("", ""))
+    dialog.save_formula()
+    dialog.load_formula()
+    assert not warnings
+    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE +")
+    missing = tmp_path / "missing" / "formula.json"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(missing), ""))
+    dialog.save_formula()
+    assert "Could not save formula" in warnings[-1]
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: (str(missing), ""))
+    dialog.load_formula()
+    assert "Could not load formula" in warnings[-1]
+    assert (dialog.name.currentText(), dialog.formula.text()) == ("DRAFT", "PRESSURE +")
+
+
+def test_calculated_field_save_suggests_name_and_json_extension(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("CUSTOM")
+    dialog.formula.setText("PRESSURE * 2")
+    suggested = []
+
+    def choose_file(parent, title, filename, file_filter):
+        suggested.append(filename)
+        return str(tmp_path / "custom"), file_filter
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose_file)
+    dialog.save_formula()
+    assert suggested == ["CUSTOM.json"]
+    assert json.loads((tmp_path / "custom.json").read_text(encoding="utf-8"))["formula"] == "PRESSURE * 2"
+
+
 def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_path, monkeypatch):
     window = GidMainWindow(**options)
     warnings = []

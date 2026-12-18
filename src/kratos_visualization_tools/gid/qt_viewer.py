@@ -841,6 +841,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self.settings = QtCore.QSettings("Kratos-Visualization-Tools", "GiD Results Viewer")
         self.setWindowTitle("Calculated field")
         self.resize(660, 650)
         layout = QtWidgets.QFormLayout(self)
@@ -931,12 +932,30 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
             raise ValueError("Formula must be a non-empty string.")
         return name.strip(), formula
 
+    def _formula_directory(self):
+        default = Path.home() / "KratosVisualizationTools" / "formulas"
+        directory = Path(self.settings.value("last_formula_directory", str(default), type=str))
+        if not directory.is_dir():
+            directory = default
+            directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def _remember_formula_directory(self, directory):
+        self.settings.setValue("last_formula_directory", str(directory.resolve()))
+        self.settings.sync()
+        if self.settings.status() != QtCore.QSettings.Status.NoError:
+            QtWidgets.QMessageBox.warning(
+                self, "Calculated field",
+                "Could not save the last used formula directory. "
+                "Check access to the application settings location.")
+
     def save_formula(self):
         try:
             name, formula = self._validate_formula_file({
                 "name": self.name.currentText(), "formula": self.formula.toPlainText()})
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self, "Save calculated field", f"{name}.json", "JSON files (*.json)")
+                self, "Save calculated field", str(self._formula_directory() / f"{name}.json"),
+                "JSON files (*.json)")
             if not filename:
                 return
             path = Path(filename)
@@ -944,16 +963,18 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
                 path = path.with_suffix(".json")
             path.write_text(json.dumps({"name": name, "formula": formula}, indent=2) + "\n",
                             encoding="utf-8")
+            self._remember_formula_directory(path.parent)
         except (OSError, ValueError) as error:
             QtWidgets.QMessageBox.warning(self, "Calculated field", f"Could not save formula: {error}")
 
     def load_formula(self):
-        filename, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Load calculated field", "", "JSON files (*.json)")
-        if not filename:
-            return
         try:
-            data = json.loads(Path(filename).read_text(encoding="utf-8"))
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Load calculated field", str(self._formula_directory()), "JSON files (*.json)")
+            if not filename:
+                return
+            path = Path(filename)
+            data = json.loads(path.read_text(encoding="utf-8"))
             name, formula = self._validate_formula_file(data)
         except (OSError, ValueError) as error:
             QtWidgets.QMessageBox.warning(self, "Calculated field", f"Could not load formula: {error}")
@@ -961,6 +982,7 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         self.name.setCurrentText(name)
         self.formula.setPlainText(formula)
         self._remember_draft()
+        self._remember_formula_directory(path.parent)
 
     def done(self, result):
         self._remember_draft()

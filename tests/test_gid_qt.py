@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -24,6 +25,21 @@ from kratos_visualization_tools.gid.qt_viewer import GidMainWindow, render_plot_
 @pytest.fixture(scope="module")
 def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def formula_storage(tmp_path, monkeypatch):
+    settings_type = QtCore.QSettings
+    settings_path = tmp_path / "formula_picker.ini"
+    home = tmp_path / "home"
+
+    class IsolatedSettings(settings_type):
+        def __init__(self, *args):
+            super().__init__(str(settings_path), settings_type.Format.IniFormat)
+
+    monkeypatch.setattr(QtCore, "QSettings", IsolatedSettings)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    return home / "KratosVisualizationTools" / "formulas"
 
 
 @pytest.fixture
@@ -513,6 +529,7 @@ def test_calculated_field_json_rejects_bad_files_without_losing_draft(
     assert warnings
     assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE * 2")
     assert not window.viewer.calculated_fields
+    assert not dialog.settings.contains("last_formula_directory")
 
 
 def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp_path, monkeypatch):
@@ -540,9 +557,11 @@ def test_calculated_field_json_cancel_and_file_errors_preserve_draft(window, tmp
     dialog.load_formula()
     assert "Could not load formula" in warnings[-1]
     assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE +")
+    assert not dialog.settings.contains("last_formula_directory")
 
 
-def test_calculated_field_save_suggests_name_and_json_extension(window, tmp_path, monkeypatch):
+def test_calculated_field_save_suggests_name_and_json_extension(
+        window, tmp_path, monkeypatch, formula_storage):
     from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
 
     dialog = CalculatedFieldDialog(window)
@@ -556,8 +575,97 @@ def test_calculated_field_save_suggests_name_and_json_extension(window, tmp_path
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose_file)
     dialog.save_formula()
-    assert suggested == ["CUSTOM.json"]
+    assert suggested == [str(formula_storage / "CUSTOM.json")]
+    assert formula_storage.is_dir()
     assert json.loads((tmp_path / "custom.json").read_text(encoding="utf-8"))["formula"] == "PRESSURE * 2"
+
+
+def test_calculated_field_formula_directory_is_shared_and_remembered(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("CUSTOM")
+    dialog.formula.setPlainText("PRESSURE * 2")
+    saved = tmp_path / "saved"
+    loaded = tmp_path / "loaded"
+    saved.mkdir()
+    loaded.mkdir()
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(saved / "custom.json"), ""))
+    dialog.save_formula()
+    incoming = loaded / "incoming.json"
+    incoming.write_text(json.dumps({"name": "LOADED", "formula": "PRESSURE * 3"}))
+    directories = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (directories.append(args[2]) or str(incoming), ""))
+    reopened = CalculatedFieldDialog(window)
+    reopened.load_formula()
+    assert directories == [str(saved)]
+    assert reopened.formula.toPlainText() == "PRESSURE * 3"
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getSaveFileName",
+        lambda *args: (directories.append(args[2]) or "", ""))
+    CalculatedFieldDialog(window).save_formula()
+    assert directories[-1] == str(loaded / "LOADED.json")
+
+
+def test_calculated_field_load_defaults_to_home_when_last_folder_is_missing(
+        window, tmp_path, monkeypatch, formula_storage):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    missing = str(tmp_path / "removed")
+    dialog.settings.setValue("last_formula_directory", missing)
+    directories = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (directories.append(args[2]) or "", ""))
+    dialog.load_formula()
+    assert directories == [str(formula_storage)]
+    assert formula_storage.is_dir()
+    assert dialog.settings.value("last_formula_directory") == missing
+
+
+@pytest.mark.parametrize("operation", ["save_formula", "load_formula"])
+def test_calculated_field_reports_formula_directory_creation_errors(
+        window, monkeypatch, formula_storage, operation):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    formula_storage.parent.mkdir(parents=True)
+    formula_storage.write_text("not a directory")
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("DRAFT")
+    dialog.formula.setPlainText("PRESSURE")
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: pytest.fail("Cannot browse an unusable formula directory"))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: pytest.fail("Cannot browse an unusable formula directory"))
+    getattr(dialog, operation)()
+    assert len(warnings) == 1
+    assert "Could not " in warnings[0]
+    assert (dialog.name.currentText(), dialog.formula.toPlainText()) == ("DRAFT", "PRESSURE")
+
+
+def test_calculated_field_reports_directory_settings_write_failure(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("CUSTOM")
+    dialog.formula.setPlainText("PRESSURE")
+    path = tmp_path / "custom.json"
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(path), ""))
+    monkeypatch.setattr(dialog.settings, "status", lambda: QtCore.QSettings.Status.AccessError)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *args: warnings.append(args[2]))
+    dialog.save_formula()
+    assert json.loads(path.read_text()) == {"name": "CUSTOM", "formula": "PRESSURE"}
+    assert len(warnings) == 1 and "Could not save the last used formula directory" in warnings[0]
 
 
 def test_calculated_field_reload_edit_and_rejected_formula(app, options, tmp_path, monkeypatch):

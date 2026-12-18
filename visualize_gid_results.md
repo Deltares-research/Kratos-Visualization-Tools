@@ -106,7 +106,14 @@ or unapplied formulas, for correction. Changing to a new name retains the
 formula so it can be adapted as a copy. Drafts last only for the current viewer
 session; **Save settings…** persists successfully applied definitions.
 Use **Save formula...** to save the current name and formula to a JSON file,
-and **Load formula...** to restore them into the editor. Loading does not
+and **Load formula...** to restore them into the editor. Both dialogs initially
+use `KratosVisualizationTools\formulas` under your home directory
+(`%USERPROFILE%\KratosVisualizationTools\formulas` on Windows), creating it
+when needed. You can choose any location; the last successfully saved or loaded
+formula folder is remembered across viewer sessions, separately from the
+mesh/results folder. If that folder no longer exists, the dialogs return to the
+home formula folder. Existing JSON files are not moved automatically.
+Loading does not
 change the active result until **Apply** is clicked; this also lets you edit a
 formula that refers to fields from another solution. The JSON format is:
 

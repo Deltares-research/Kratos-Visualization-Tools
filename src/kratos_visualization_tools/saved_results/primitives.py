@@ -74,12 +74,13 @@ def _plot_on_axis(axes, series_collection: Iterable[DataSeries]):
 def _apply_axis_options(axes, options: AxisOptions):
     if options.xscale:
         axes.set_xscale(options.xscale)
-        if options.xscale == "log":
-            axes.xaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
-            axes.xaxis.set_major_formatter(FuncFormatter(lambda value, position: f"{value:g}"))
-            axes.xaxis.set_minor_formatter(NullFormatter())
     if options.yscale:
         axes.set_yscale(options.yscale, nonpositive="mask")
+    for axis in (axes.xaxis, axes.yaxis):
+        if axis.get_scale() == "log":
+            axis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
+            axis.set_major_formatter(FuncFormatter(lambda value, position: f"{value:g}"))
+            axis.set_minor_formatter(NullFormatter())
     if options.xlim is not None:
         axes.set_xlim(options.xlim)
     if options.ylim is not None:

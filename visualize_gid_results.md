@@ -99,6 +99,13 @@ Comparison settings cannot be loaded into this single-view popup. The current
 section is retained; a saved active-submodelpart filter must already be active
 in the current case. Successful loading stops playback.
 
+Settings Save/Load dialogs start in `~/KratosVisualizationTools/settings`
+(`C:\Users\<user>\KratosVisualizationTools\settings` on Windows), created as
+needed beside the formula library. Both dialogs remember the last successfully
+used settings folder across sessions, separately from the formula folder.
+If that folder is no longer available, they return to the home settings library.
+Existing settings files are not moved.
+
 **Save settings…** also records the main picture's current X/Y axis limits,
 including toolbar zoom, pan and **Customize** edits. Reuse those settings with
 another case to get exactly the same coordinate window:

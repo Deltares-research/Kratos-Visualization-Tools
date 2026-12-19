@@ -1412,6 +1412,104 @@ def test_settings_popup_saves_and_loads_current_visualization(window, tmp_path, 
     assert result_path.read_bytes() == original_results
 
 
+def test_settings_dialogs_default_to_home_library(window, monkeypatch, formula_storage):
+    directory = formula_storage.parent / "settings"
+    suggestions = []
+    viewer, message = window.viewer, window.statusBar().currentMessage()
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getSaveFileName",
+        lambda *args: (suggestions.append(args[2]) or "", ""))
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (suggestions.append(args[2]) or "", ""))
+    window.save_file("settings")
+    window.load_settings()
+    assert directory.is_dir()
+    assert suggestions == [str(directory / "PRESSURE_settings.json"), str(directory)]
+    assert not window.settings.contains("last_settings_directory")
+    assert window.viewer is viewer and window.statusBar().currentMessage() == message
+
+
+def test_settings_directory_is_shared_and_remembered(
+        window, app, options, tmp_path, monkeypatch, formula_storage):
+    saved, loaded = tmp_path / "saved", tmp_path / "loaded"
+    saved.mkdir()
+    loaded.mkdir()
+    path = saved / "view.json"
+    window.settings.setValue("last_formula_directory", str(formula_storage))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    window.save_file("settings")
+    incoming = loaded / "incoming.json"
+    incoming.write_text(path.read_text())
+    suggestions = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (suggestions.append(args[2]) or str(incoming), ""))
+    reopened = GidMainWindow(**options)
+    try:
+        reopened.load_settings()
+        assert suggestions == [str(saved)]
+        assert reopened.statusBar().currentMessage().startswith("Loaded settings:")
+        monkeypatch.setattr(
+            QtWidgets.QFileDialog, "getSaveFileName",
+            lambda *args: (suggestions.append(args[2]) or "", ""))
+        window.save_file("settings")
+        assert suggestions[-1] == str(loaded / "PRESSURE_settings.json")
+        assert window.settings.value("last_formula_directory") == str(formula_storage)
+    finally:
+        reopened.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def test_settings_directory_falls_back_when_last_folder_is_missing(
+        window, tmp_path, monkeypatch, formula_storage):
+    missing = str(tmp_path / "removed")
+    window.settings.setValue("last_settings_directory", missing)
+    suggestions = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName",
+        lambda *args: (suggestions.append(args[2]) or "", ""))
+    window.load_settings()
+    directory = formula_storage.parent / "settings"
+    assert suggestions == [str(directory)]
+    assert directory.is_dir()
+    assert window.settings.value("last_settings_directory") == missing
+
+
+@pytest.mark.parametrize("operation", ["save", "load"])
+def test_settings_directory_creation_errors_are_visible(
+        window, monkeypatch, formula_storage, operation):
+    directory = formula_storage.parent / "settings"
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    directory.write_text("not a directory")
+    warnings = []
+    viewer = window.viewer
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: pytest.fail("Cannot browse an unusable settings directory"))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *args: pytest.fail("Cannot browse an unusable settings directory"))
+    if operation == "save":
+        window.run_action(lambda: window.save_file("settings"))
+    else:
+        window.load_settings()
+    assert len(warnings) == 1 and "settings" in warnings[0]
+    assert window.viewer is viewer
+    assert not window.settings.contains("last_settings_directory")
+
+
+def test_settings_directory_write_failure_is_reported(window, tmp_path, monkeypatch):
+    path = tmp_path / "view.json"
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(window.settings, "status", lambda: QtCore.QSettings.Status.AccessError)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    window.save_file("settings")
+    assert json.loads(path.read_text())["mode"] == "single"
+    assert len(warnings) == 1 and "Could not save the last used settings directory" in warnings[0]
+    assert window.statusBar().currentMessage().startswith("Saved settings:")
+
+
 def test_load_settings_reuses_view_without_switching_case(window, app, options, tmp_path, monkeypatch):
     window.step.setCurrentText("1")
     window.viewer.ax0.set_xlim(0.1, 0.9)
@@ -1470,6 +1568,7 @@ def test_load_settings_errors_leave_current_view_untouched(window, tmp_path, mon
     np.testing.assert_allclose(axes.get_ylim(), [0.2, 0.8])
     assert canvas.isVisible()
     assert window.statusBar().currentMessage().startswith("Could not load settings:")
+    assert not window.settings.contains("last_settings_directory")
 
 
 def test_load_settings_render_failure_keeps_original_figure(window, tmp_path, monkeypatch):

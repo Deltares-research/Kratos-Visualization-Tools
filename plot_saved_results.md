@@ -189,8 +189,8 @@ Common figure options:
 | `annotate_min_max` | `false` | `single` only: add a min/max box per series |
 | `node_set`, `node_ids` | — | `histories_per_node` only: the nodes to plot |
 
-Logarithmic x axes use compact numeric labels at 1, 2 and 5 times each
-power of ten. Minor tick labels are hidden to keep narrow pressure ranges legible.
+Logarithmic x and y axes use compact numeric labels at 1, 2 and 5 times each
+power of ten. Minor tick labels are hidden to keep narrow ranges legible.
 Linear axes show full numeric tick values without additive offsets or
 scientific-notation multipliers. When all plotted y values are strictly within
 `(-0.001, 0.001)`, an automatically scaled linear y axis defaults to

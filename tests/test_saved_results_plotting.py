@@ -290,6 +290,24 @@ def test_log_x_labels_are_compact_and_do_not_overlap():
         primitives.plt.close(figure)
 
 
+def test_log_y_labels_are_compact():
+    from kratos_visualization_tools.saved_results import primitives
+
+    figure, axes = primitives.plt.subplots()
+    try:
+        axes.plot([0, 1], [0.6, 30])
+        primitives._apply_axis_options(axes, primitives.AxisOptions(yscale="log"))
+        figure.canvas.draw()
+        labels = [
+            label.get_text() for value, label in zip(axes.get_yticks(), axes.get_yticklabels())
+            if axes.get_ylim()[0] <= value <= axes.get_ylim()[1] and label.get_text()
+        ]
+        assert labels == ["0.5", "1", "2", "5", "10", "20"]
+        assert all(not label.get_text() for label in axes.get_yticklabels(minor=True))
+    finally:
+        primitives.plt.close(figure)
+
+
 def test_svg_output_keeps_text_and_simplifies_plot_paths(tmp_path):
     from kratos_visualization_tools.saved_results import primitives
 

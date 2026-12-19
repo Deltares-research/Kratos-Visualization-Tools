@@ -33,6 +33,21 @@ from .sections import SectionNodes
 from .results import resolve_mesh_result_paths
 
 
+def _library_directory(settings, folder, key):
+    default = Path.home() / "KratosVisualizationTools" / folder
+    directory = Path(settings.value(key, str(default), type=str))
+    if not directory.is_dir():
+        directory = default
+        directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _remember_library_directory(settings, key, directory):
+    settings.setValue(key, str(directory.resolve()))
+    settings.sync()
+    return settings.status() == QtCore.QSettings.Status.NoError
+
+
 def _model_summary(mesh_path, result_path, nodes, elements, line_meshes, headers):
     section = nodes if isinstance(nodes, SectionNodes) else None
     source_nodes = section.source_nodes if section is not None else nodes
@@ -271,6 +286,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def __init__(self, **options):
         super().__init__()
+        self.settings = QtCore.QSettings("Kratos-Visualization-Tools", "GiD Results Viewer")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1250, 850)
         self.report = QtWidgets.QPlainTextEdit(self)
@@ -500,23 +516,34 @@ class GidMainWindow(QtWidgets.QMainWindow):
         dialog = SettingsDialog(self)
         dialog.exec()
 
+    def _settings_directory(self):
+        return _library_directory(self.settings, "settings", "last_settings_directory")
+
+    def _remember_settings_directory(self, directory):
+        if not _remember_library_directory(self.settings, "last_settings_directory", directory):
+            QtWidgets.QMessageBox.warning(
+                self, "Visualization settings",
+                "Could not save the last used settings directory. "
+                "Check access to the application settings location.")
+
     def load_settings(self):
-        filename, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Load visualization settings", "", "Settings (*.json)")
-        if not filename:
-            return
         current = self.viewer
-        candidate = copy(current)
-        candidate.fig = candidate.ax0 = candidate.ax1 = None
-        candidate.colorbars = []
-        candidate._click_markers = []
-        candidate._profile_layout = None
-        candidate.result_cache = {}
-        candidate.animation_scale = None
-        candidate.animation_frames = []
-        candidate._quality_cache = {}
-        candidate._quality_cache_mesh = None
+        candidate = None
         try:
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Load visualization settings", str(self._settings_directory()), "Settings (*.json)")
+            if not filename:
+                return
+            candidate = copy(current)
+            candidate.fig = candidate.ax0 = candidate.ax1 = None
+            candidate.colorbars = []
+            candidate._click_markers = []
+            candidate._profile_layout = None
+            candidate.result_cache = {}
+            candidate.animation_scale = None
+            candidate.animation_frames = []
+            candidate._quality_cache = {}
+            candidate._quality_cache_mesh = None
             settings = load_visualization_settings(Path(filename))
             if settings["mode"] != "single":
                 raise ValueError("Choose single-solution settings for the current case.")
@@ -594,7 +621,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             candidate.update_plot()
             toolbar = NavigationToolbar2QT(candidate.canvas, self)
         except (OSError, ValueError, TypeError, OverflowError, RuntimeError) as error:
-            if candidate.fig is not None:
+            if candidate is not None and candidate.fig is not None:
                 if candidate.canvas is not current.canvas:
                     candidate.canvas.close()
                     candidate.canvas.deleteLater()
@@ -619,6 +646,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
         candidate.canvas.show()
         toolbar.show()
         self.sync_controls()
+        self._remember_settings_directory(Path(filename).parent)
         message = f"Loaded settings: {filename}"
         unavailable = sorted(set(candidate.calculated_fields) - set(candidate.result_names))
         if unavailable:
@@ -913,9 +941,11 @@ class GidMainWindow(QtWidgets.QMainWindow):
             "profile": (".csv", "CSV (*.csv)"),
             "gradient": (".csv", "CSV (*.csv)"),
         }[kind]
+        suggested = Path(f"{sanitize_filename_part(self.viewer.current_result) or 'result'}_{kind}{suffix}")
+        if kind == "settings":
+            suggested = self._settings_directory() / suggested
         filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, f"Save {kind}",
-            f"{sanitize_filename_part(self.viewer.current_result) or 'result'}_{kind}{suffix}", filters)
+            self, f"Save {kind}", str(suggested), filters)
         if not filename:
             return
         path = Path(filename)
@@ -923,6 +953,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
             saved = self.viewer.save_current_plot(path)
         elif kind == "settings":
             saved = self.viewer.save_current_settings(path)
+            self._remember_settings_directory(path.parent)
         elif kind == "profile":
             saved = self.viewer.export_profile_data(path, strict=True)
         else:
@@ -1101,17 +1132,10 @@ class CalculatedFieldDialog(QtWidgets.QDialog):
         return name.strip(), formula
 
     def _formula_directory(self):
-        default = Path.home() / "KratosVisualizationTools" / "formulas"
-        directory = Path(self.settings.value("last_formula_directory", str(default), type=str))
-        if not directory.is_dir():
-            directory = default
-            directory.mkdir(parents=True, exist_ok=True)
-        return directory
+        return _library_directory(self.settings, "formulas", "last_formula_directory")
 
     def _remember_formula_directory(self, directory):
-        self.settings.setValue("last_formula_directory", str(directory.resolve()))
-        self.settings.sync()
-        if self.settings.status() != QtCore.QSettings.Status.NoError:
+        if not _remember_library_directory(self.settings, "last_formula_directory", directory):
             QtWidgets.QMessageBox.warning(
                 self, "Calculated field",
                 "Could not save the last used formula directory. "

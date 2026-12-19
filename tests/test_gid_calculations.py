@@ -213,6 +213,31 @@ def test_three_node_line_projection_is_not_triangular_and_averages_shared_nodes(
                                [0, 2, 4], atol=1e-14)
 
 
+@pytest.mark.parametrize("mixed_width", [False, True])
+def test_t6_three_point_projection_recovers_linear_fields_and_shared_nodes(mixed_width):
+    # Standard triangle Gauss coordinates: (1/6,1/6), (2/3,1/6), (1/6,2/3).
+    points = np.array([[1/6, 1/6], [2/3, 1/6], [1/6, 2/3]])
+    samples = 2 + 6 * points[:, 0] - 3 * points[:, 1]
+    components = np.column_stack((samples, -2 * samples))
+    values = {10: components, 11: components + [4, -8]}
+    elements = [(10, [1, 2, 3, 4, 5, 6]), (11, [2, 7, 8, 9, 10, 5])]
+    if mixed_width:
+        values[12] = np.array([[1.], [2.], [3.]])
+        elements.append((12, [20, 21, 22]))
+    projected = viz.project_element_to_nodes(values, elements, None)
+    # Element 10: corners [2,8,-1], midsides [5,3.5,0.5].
+    # Element 11: corners [6,12,3], midsides [9,7.5,4.5].
+    expected = [2, 7, -1, 5, 4, 0.5, 12, 3, 9, 7.5]
+    np.testing.assert_allclose([projected[node] for node in range(1, 11)],
+                               np.column_stack((expected, -2 * np.array(expected))), atol=1e-14)
+
+
+def test_t6_single_point_projection_keeps_constant_fallback():
+    projected = viz.project_element_to_nodes(
+        {10: np.array([[4., -2.]])}, [(10, [1, 2, 3, 4, 5, 6])], None)
+    np.testing.assert_allclose(list(projected.values()), np.tile([4., -2.], (6, 1)))
+
+
 def test_gauss_point_blocks_are_grouped_and_extrapolated_to_linear_element_nodes(tmp_path):
     result_path = tmp_path / "gauss_point_fields.post.res"
     quad_offset = 1.0 / np.sqrt(3.0)

@@ -148,6 +148,13 @@ _LINE_EXTRAPOLATION_MATRICES = {
 }
 
 
+def _extrapolate_t6_three_points(values: np.ndarray) -> np.ndarray:
+    corners = np.linalg.solve(_EXTRAPOLATION_MATRICES[(3, 3)], values)
+    # GiD T6 order: corners 0,1,2 followed by edges 0-1,1-2,2-0.
+    midsides = (corners + corners[..., [1, 2, 0], :]) / 2.0
+    return np.concatenate((corners, midsides), axis=-2)
+
+
 def project_element_to_nodes(
     gp_values: Dict[int, np.ndarray],
     surface_elements: Sequence[Tuple[int, List[int]]],
@@ -185,6 +192,8 @@ def project_element_to_nodes(
         values = np.stack([arrays[order] for order in orders])
         if len(shape) == 1:
             nodal = np.repeat(values[:, np.newaxis, :], node_count, axis=1)
+        elif not is_line and node_count == 6 and shape[0] == 3:
+            nodal = _extrapolate_t6_three_points(values)
         elif is_line and node_count == 3 and shape[0] == 2:
             endpoints = np.linalg.solve(_EXTRAPOLATION_MATRICES[(2, 2)], values)
             nodal = np.concatenate((endpoints, np.nanmean(values, axis=1)[:, np.newaxis, :]), axis=1)
@@ -232,6 +241,8 @@ def _project_element_to_nodes_by_element(
             return np.repeat(values[np.newaxis, :], number_of_nodes, axis=0)
 
         number_of_points = values.shape[0]
+        if not is_line and number_of_nodes == 6 and number_of_points == 3:
+            return _extrapolate_t6_three_points(values)
         if is_line and number_of_nodes == 3 and number_of_points == 2:
             endpoints = np.linalg.solve(_EXTRAPOLATION_MATRICES[(2, 2)], values)
             return np.concatenate((endpoints, np.nanmean(values, axis=0)[np.newaxis, :]), axis=0)

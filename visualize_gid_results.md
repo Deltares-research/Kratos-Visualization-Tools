@@ -239,6 +239,17 @@ refer to the original x/y coordinates, not necessarily the displayed axes.
 Inputs are aligned by node ID and evaluated at the same time step.
 Nodal input is preferred; Gauss-point fields are projected to nodes with the
 existing projection before combining them. Only common input steps appear.
+
+For six-node triangles (T6) with the standard three-point triangle Gauss rule,
+projection recovers a linear field at the three corners and evaluates that
+field at the three midside nodes (edge-endpoint averages). Contributions from
+neighbouring elements are then averaged at shared node IDs, component by
+component. This avoids replacing every T6 node with its element mean; recovered
+corner values can lie outside the range of the Gauss-point samples. The rule
+assumes the standard Kratos Gauss-point ordering, as for three-node triangles.
+Other unsupported element/integration-point combinations retain the element-mean
+fallback. This is linear field recovery, not reconstruction of a general
+quadratic stress field from only three samples.
 Missing nodal samples are excluded; division by zero, invalid formulas and
 unusable gradients produce an error. Units are not checked or converted.
 Formulas reference original GiD fields, coordinates and their own intermediate

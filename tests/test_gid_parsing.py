@@ -117,6 +117,39 @@ def test_parse_mesh_recovers_nodes_without_coordinates_and_splits_quadrilateral(
     assert block_nodes == {"Quad": {1, 2, 3, 4}}
 
 
+@pytest.mark.parametrize("nnode,order", [(3, 3), (6, 4)])
+def test_kratos_high_order_triangles_are_recovered_from_unreferenced_nodes(tmp_path, nnode, order):
+    from kratos_visualization_tools.gid.models import triangle_lattice
+
+    # Kratos writes T10/T15 as GiD T3/T6; the other nodes are only in Coordinates (rounded).
+    corners = np.array([[1.0, 2.0], [4.0, 2.5], [1.5, 5.0]])
+    lattice = triangle_lattice(order)
+    ids = [101 + 7 * k for k in range(len(lattice))]
+    coordinates = "".join(
+        f"{node} {x:.6g} {y:.6g} 0\n"
+        for node, (i, j) in zip(ids, lattice)
+        for x, y in [corners[0] + i / order * (corners[1] - corners[0]) + j / order * (corners[2] - corners[0])]
+    ) + "999 9 9 0\n"
+    written = ids[:3] + ([ids[k] for k in (4, 7, 10)] if nnode == 6 else [])
+    mesh_path = tmp_path / "high_order.post.msh"
+    mesh_path.write_text(
+        f'MESH "Kratos_Triangle2D{len(lattice)}_Mesh_1" dimension 2 ElemType Triangle Nnode {nnode}\n'
+        f"Coordinates\n{coordinates}End Coordinates\n"
+        f"Elements\n41 {' '.join(map(str, written))} 2\nEnd Elements\n",
+        encoding="utf-8",
+    )
+
+    nodes, triangles, elements, _, _ = viz.parse_post_msh(mesh_path)
+    assert elements == [(41, ids)]
+    assert len(triangles) == order ** 2
+    assert {node for triangle in triangles for node in triangle} == set(ids)
+    node_ids, id_to_pos, points = viz.build_node_arrays(nodes)
+    tri = viz.triangulation_from_connectivity(triangles, id_to_pos, points[:, :2])
+    values = points[:, 0] + 2 * points[:, 1]
+    interpolator = viz.mtri.LinearTriInterpolator(tri, values)
+    assert float(interpolator(2.0, 3.0)) == pytest.approx(8.0, abs=1e-4)
+
+
 def test_nine_node_quadrilateral_uses_midside_and_center_values(tmp_path):
     mesh_path = tmp_path / "quadrilateral9.post.msh"
     mesh_path.write_text(

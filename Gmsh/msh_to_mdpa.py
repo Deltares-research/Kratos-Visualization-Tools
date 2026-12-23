@@ -87,7 +87,7 @@ def _reverse_configured_condition_orientations(
     physical_names: dict[int, tuple[int, str]],
     config: dict[str, Any],
 ) -> list[ElemRecord]:
-    """Swap the first two node IDs of line conditions in configured physical groups.
+    """Reverse line conditions, including interior nodes, in configured physical groups.
 
     Lets a config override force a specific node order for a named boundary
     (e.g. to match an externally supplied reference `.mdpa`'s convention),
@@ -361,7 +361,7 @@ def _print_element_sizes(
     for rec in elements:
         if rec.entity_dim == 1:
             continue
-        if rec.entity_dim == 2 and rec.elem_type in (2, 9):
+        if rec.entity_dim == 2 and rec.elem_type in (2, 9, 21, 23):
             a, b, c = (nodes[nid] for nid in rec.conn[:3])
             area = abs(_signed_area(a, b, c))
             sizes["Triangles"].append(math.sqrt(4.0 * area / math.sqrt(3.0)))
@@ -429,6 +429,11 @@ def convert(
                 continue
             kept_conditions.append(rec)
         conditions = kept_conditions
+
+        for rec in elements:
+            for ptag in rec.physical_ids:
+                if ptag in node_only_boundary_tags:
+                    node_only_boundary_nodes_by_phys.setdefault(ptag, set()).update(rec.conn)
 
     line_element_physical_tags = _configured_line_tags(config, physical_names, "elements")
     conditions, elements = _promote_line_conditions_to_elements(

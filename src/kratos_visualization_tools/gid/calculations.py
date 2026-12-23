@@ -9,6 +9,7 @@ import numpy as np
 import matplotlib.tri as mtri
 from scipy.spatial import cKDTree
 
+from .models import TRIANGLE_NODE_COUNTS, triangle_lattice
 
 def cycle_sequence(values: Sequence[str], current: Optional[str], step: int = 1) -> str:
     """Return the next value in a sequence, wrapping around at the ends."""
@@ -155,6 +156,50 @@ def _extrapolate_t6_three_points(values: np.ndarray) -> np.ndarray:
     return np.concatenate((corners, midsides), axis=-2)
 
 
+# Kratos triangle Gauss-Legendre rules, local coordinates (xi, eta) with N1 = xi, N2 = eta.
+_TRIANGLE_GAUSS_POINTS = {
+    1: [(1 / 3, 1 / 3)],
+    3: [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)],
+    4: [(0.2, 0.2), (0.6, 0.2), (0.2, 0.6), (1 / 3, 1 / 3)],
+    6: [
+        (0.091576213509771, 0.091576213509771), (0.816847572980459, 0.091576213509771),
+        (0.091576213509771, 0.816847572980459), (0.445948490915965, 0.445948490915965),
+        (0.108103018168070, 0.445948490915965), (0.445948490915965, 0.108103018168070),
+    ],
+    12: [
+        (0.87382197101699554332, 0.063089014491502228340), (0.063089014491502228340, 0.87382197101699554332),
+        (0.063089014491502228340, 0.063089014491502228340), (0.50142650965817915742, 0.24928674517091042129),
+        (0.24928674517091042129, 0.50142650965817915742), (0.24928674517091042129, 0.24928674517091042129),
+        (0.053145049844816947353, 0.31035245103378440542), (0.31035245103378440542, 0.053145049844816947353),
+        (0.053145049844816947353, 0.63650249912139864723), (0.31035245103378440542, 0.63650249912139864723),
+        (0.63650249912139864723, 0.053145049844816947353), (0.63650249912139864723, 0.31035245103378440542),
+    ],
+}
+_TRIANGLE_EXTRAPOLATION_CACHE: Dict[Tuple[int, int], Optional[np.ndarray]] = {}
+
+
+def _monomials(points: np.ndarray, degree: int) -> np.ndarray:
+    return np.column_stack([points[:, 0] ** (total - k) * points[:, 1] ** k
+                            for total in range(degree + 1) for k in range(total + 1)])
+
+
+def _triangle_extrapolation_matrix(node_count: int, point_count: int) -> Optional[np.ndarray]:
+    """Map triangle Gauss values to nodes via the highest complete polynomial the points determine."""
+    key = (node_count, point_count)
+    if key not in _TRIANGLE_EXTRAPOLATION_CACHE:
+        matrix = None
+        order = TRIANGLE_NODE_COUNTS.get(node_count)
+        if order is not None and point_count in _TRIANGLE_GAUSS_POINTS:
+            degree = 0
+            while degree < order and (degree + 2) * (degree + 3) // 2 <= point_count:
+                degree += 1
+            gauss = np.asarray(_TRIANGLE_GAUSS_POINTS[point_count])
+            nodes = np.asarray(triangle_lattice(order), dtype=float) / order
+            matrix = _monomials(nodes, degree) @ np.linalg.pinv(_monomials(gauss, degree))
+        _TRIANGLE_EXTRAPOLATION_CACHE[key] = matrix
+    return _TRIANGLE_EXTRAPOLATION_CACHE[key]
+
+
 def project_element_to_nodes(
     gp_values: Dict[int, np.ndarray],
     surface_elements: Sequence[Tuple[int, List[int]]],
@@ -201,6 +246,8 @@ def project_element_to_nodes(
             nodal = np.linalg.solve(_LINE_EXTRAPOLATION_MATRICES[(node_count, shape[0])], values)
         elif (node_count, shape[0]) in _EXTRAPOLATION_MATRICES:
             nodal = np.linalg.solve(_EXTRAPOLATION_MATRICES[(node_count, shape[0])], values)
+        elif not is_line and _triangle_extrapolation_matrix(node_count, shape[0]) is not None:
+            nodal = np.einsum("np,epc->enc", _triangle_extrapolation_matrix(node_count, shape[0]), values)
         else:
             nodal = np.repeat(np.nanmean(values, axis=1)[:, np.newaxis, :], node_count, axis=1)
         orders = np.asarray(orders, dtype=np.int64)
@@ -251,6 +298,10 @@ def _project_element_to_nodes_by_element(
                         if is_line and number_of_nodes == 3 else _EXTRAPOLATION_MATRICES.get(key))
         if shape_matrix is not None:
             return np.linalg.solve(shape_matrix, values)
+        if not is_line:
+            triangle_matrix = _triangle_extrapolation_matrix(number_of_nodes, number_of_points)
+            if triangle_matrix is not None:
+                return triangle_matrix @ values
 
         mean_value = np.nanmean(values, axis=0)
         return np.repeat(mean_value[np.newaxis, :], number_of_nodes, axis=0)

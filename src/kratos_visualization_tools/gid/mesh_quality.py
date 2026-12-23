@@ -98,7 +98,7 @@ def _polygon_metrics(points):
 def element_quality(nodes, connected):
     """Return analyzer-compatible values for supported 2D element topologies."""
     count = len(connected)
-    if count in (3, 6, 10):
+    if count in (3, 6, 10, 15):
         corners = 3
     elif count in (4, 8, 9):
         corners = 4

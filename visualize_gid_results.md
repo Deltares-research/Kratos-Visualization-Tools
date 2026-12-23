@@ -250,6 +250,11 @@ assumes the standard Kratos Gauss-point ordering, as for three-node triangles.
 Other unsupported element/integration-point combinations retain the element-mean
 fallback. This is linear field recovery, not reconstruction of a general
 quadratic stress field from only three samples.
+
+Triangles with the Kratos 4-, 6- and 12-point Gauss-Legendre rules (for example
+the 6-point `tri6_element_gp` of 10-node triangles) are projected by fitting the
+highest complete polynomial those points determine (up to the element order;
+quadratic for six points) and evaluating it at every element node.
 Missing nodal samples are excluded; division by zero, invalid formulas and
 unusable gradients produce an error. Units are not checked or converted.
 Formulas reference original GiD fields, coordinates and their own intermediate
@@ -395,8 +400,13 @@ The script accepts a base path, a mesh path or a result path. It recognizes thes
 | `case.post.res` | `case.post.msh` and `case.post.res` |
 
 Mesh blocks with `Triangle` and `Quadrilateral` elements are used for the surface plot.
-Eight- and nine-node quadrilaterals use all their nodes in a piecewise linear
-triangulation, including for profile sampling.
+Eight- and nine-node quadrilaterals and 10- and 15-node triangles use all their
+nodes in a piecewise linear triangulation, including for profile sampling.
+Kratos writes 10- and 15-node triangles (`...2D10N`, `...2D15N`) to GiD as
+three- and six-node triangles and keeps the remaining nodes only in
+`Coordinates`; the reader restores the full element from those unreferenced
+nodes when they lie on the element's lattice positions (within 10% of the
+lattice spacing, which tolerates GiD's rounded coordinates).
 Mesh and deformed-mesh overlays show element boundaries rather than the
 internal interpolation triangles; six-node triangles and eight- and nine-node
 quadrilateral edges pass through midside nodes.

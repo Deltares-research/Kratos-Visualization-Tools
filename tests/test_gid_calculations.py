@@ -238,6 +238,24 @@ def test_t6_single_point_projection_keeps_constant_fallback():
     np.testing.assert_allclose(list(projected.values()), np.tile([4., -2.], (6, 1)))
 
 
+@pytest.mark.parametrize("node_count,order", [(10, 3), (15, 4)])
+def test_high_order_triangle_six_point_projection_recovers_quadratic_fields(node_count, order):
+    from kratos_visualization_tools.gid.models import triangle_lattice
+
+    field = lambda x, y: 1 + 2 * x - 3 * y + 4 * x * x - 5 * x * y + 6 * y * y
+    a, b = 0.091576213509771, 0.816847572980459
+    c, d = 0.445948490915965, 0.108103018168070
+    points = np.array([[a, a], [b, a], [a, b], [c, c], [d, c], [c, d]])
+    samples = field(points[:, 0], points[:, 1])[:, None]
+    nodes = np.asarray(triangle_lattice(order)) / order
+    expected = field(nodes[:, 0], nodes[:, 1])
+    for values, elements in (({10: samples}, [(10, list(range(node_count)))]),
+                             ({10: samples, 11: np.array([[1.0, 2.0]])},
+                              [(10, list(range(node_count))), (11, [100, 101, 102])])):
+        projected = viz.project_element_to_nodes(values, elements, None)
+        np.testing.assert_allclose([projected[node][0] for node in range(node_count)], expected, atol=1e-12)
+
+
 def test_gauss_point_blocks_are_grouped_and_extrapolated_to_linear_element_nodes(tmp_path):
     result_path = tmp_path / "gauss_point_fields.post.res"
     quad_offset = 1.0 / np.sqrt(3.0)

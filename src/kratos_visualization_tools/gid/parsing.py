@@ -9,8 +9,58 @@ from itertools import chain
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import numpy as np
-from .models import ActiveSubmodelPart, MESH_HEADER_RE, MeshBlock, RESULT_HEADER_RE, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, parse_result_step
+from scipy.spatial import cKDTree
+from .models import ActiveSubmodelPart, MESH_HEADER_RE, MeshBlock, RESULT_HEADER_RE, RESULT_LOCATION_ON_GAUSS_POINTS, ResultHeader, TRIANGLE_NODE_COUNTS, parse_result_step, triangle_lattice, triangle_subdivision
 from .sections import tetrahedral_section
+
+
+# Kratos writes 10- and 15-node triangles to GiD as their 3- and 6-node subsets; the
+# remaining nodes stay in Coordinates without being referenced by any element.
+_HIDDEN_TRIANGLE_ORDERS = {3: 3, 6: 4}
+_LATTICE_MATCH_FRACTION = 0.1
+
+
+def _recover_high_order_triangles(
+    blocks: List[MeshBlock],
+    all_nodes: Dict[int, Tuple[float, float, float]],
+) -> None:
+    """Restore T10/T15 connectivity from unreferenced nodes on the element lattice."""
+    referenced = {node for blk in blocks for _, nodes, _ in blk.elements for node in nodes}
+    orphan_ids = [node for node in all_nodes if node not in referenced]
+    if not orphan_ids:
+        return
+
+    orphan_points = np.asarray([all_nodes[node] for node in orphan_ids], dtype=float)
+    tree = cKDTree(orphan_points)
+    for blk in blocks:
+        order = _HIDDEN_TRIANGLE_ORDERS.get(blk.nnode)
+        if blk.elem_type.lower() != "triangle" or order is None:
+            continue
+        lattice = triangle_lattice(order)
+        known = {(0, 0): 0, (order, 0): 1, (0, order): 2}
+        if blk.nnode == 6:
+            known.update({(order // 2, 0): 3, (order // 2, order // 2): 4, (0, order // 2): 5})
+        missing = [point for point in lattice if point not in known]
+        natural = np.asarray(missing, dtype=float) / order
+        recovered = []
+        for eid, nodes, prop in blk.elements:
+            if len(nodes) != blk.nnode or any(node not in all_nodes for node in nodes[:3]):
+                recovered.append((eid, nodes, prop))
+                continue
+            corners = np.asarray([all_nodes[node] for node in nodes[:3]], dtype=float)
+            first, second = corners[1] - corners[0], corners[2] - corners[0]
+            longest = max(np.linalg.norm(first), np.linalg.norm(second), np.linalg.norm(corners[2] - corners[1]))
+            # GiD coordinates are rounded, so accept a fraction of the smallest lattice spacing.
+            tolerance = _LATTICE_MATCH_FRACTION * np.linalg.norm(np.cross(first, second)) / longest / order if longest > 0 else 0.0
+            targets = corners[0] + natural[:, :1] * first + natural[:, 1:] * second
+            distances, found = tree.query(targets)
+            if tolerance <= 0 or np.any(distances > tolerance) or len(set(found)) != len(found):
+                recovered.append((eid, nodes, prop))
+                continue
+            by_point = {point: nodes[k] for point, k in known.items()}
+            by_point.update((point, orphan_ids[k]) for point, k in zip(missing, found))
+            recovered.append((eid, [by_point[point] for point in lattice], prop))
+        blk.elements = recovered
 
 
 def parse_post_msh(msh_path: Path, section_z: Optional[float] = None):
@@ -76,6 +126,8 @@ def parse_post_msh(msh_path: Path, section_z: Optional[float] = None):
     if current is not None:
         blocks.append(current)
 
+    _recover_high_order_triangles(blocks, all_nodes)
+
     triangles = []
     surface_elements: List[Tuple[int, List[int]]] = []
     line_meshes = []
@@ -94,7 +146,12 @@ def parse_post_msh(msh_path: Path, section_z: Optional[float] = None):
                 if len(nodes) >= 3:
                     surface_elements.append((eid, list(nodes)))
 
-                    if len(nodes) in (3, 6, 10):
+                    if elem_type == "triangle" and len(nodes) in (10, 15):
+                        triangles.extend(
+                            tuple(nodes[k] for k in local)
+                            for local in triangle_subdivision(TRIANGLE_NODE_COUNTS[len(nodes)])
+                        )
+                    elif len(nodes) in (3, 6):
                         n0, n1, n2 = nodes[0], nodes[1], nodes[2]
                         triangles.append((n0, n1, n2))
                     elif elem_type == "quadrilateral" and len(nodes) == 8:

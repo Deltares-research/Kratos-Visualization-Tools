@@ -31,6 +31,35 @@ VECTOR_COMPONENTS = ("x", "y", "z", "magnitude")
 TENSOR_COMPONENTS = ("xx", "xy", "yx", "yy", "trace", "magnitude")
 
 
+TRIANGLE_NODE_COUNTS = {3: 1, 6: 2, 10: 3, 15: 4}
+
+
+def triangle_lattice(order: int) -> List[Tuple[int, int]]:
+    """Lattice indices (i, j) of a Lagrange triangle in GiD/Kratos node order.
+
+    Node k lies at local coordinates (xi, eta) = (i / order, j / order): corners first,
+    then the edges 0-1, 1-2 and 2-0 in their direction, then the interior nodes.
+    """
+    points = [(0, 0), (order, 0), (0, order)]
+    points += [(k, 0) for k in range(1, order)]
+    points += [(order - k, k) for k in range(1, order)]
+    points += [(0, order - k) for k in range(1, order)]
+    points += [(i, j) for j in range(1, order) for i in range(1, order - j)]
+    return points
+
+
+def triangle_subdivision(order: int) -> List[Tuple[int, int, int]]:
+    """Local node indices of the order**2 linear sub-triangles of a Lagrange triangle."""
+    index = {point: k for k, point in enumerate(triangle_lattice(order))}
+    triangles = []
+    for j in range(order):
+        for i in range(order - j):
+            triangles.append((index[(i, j)], index[(i + 1, j)], index[(i, j + 1)]))
+            if i + j <= order - 2:
+                triangles.append((index[(i + 1, j)], index[(i + 1, j + 1)], index[(i, j + 1)]))
+    return triangles
+
+
 def parse_result_step(value: str) -> int | float:
     number = float(value)
     if not math.isfinite(number):

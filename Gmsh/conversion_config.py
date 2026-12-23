@@ -136,7 +136,7 @@ def _get_node_only_boundary_tags(
     requested_names = {str(n) for n in names}
     if requested_names:
         for ptag, (dim, name) in physical_names.items():
-            if dim == 1 and name in requested_names:
+            if dim in (1, 2, 3) and name in requested_names:
                 out.add(ptag)
 
     return out

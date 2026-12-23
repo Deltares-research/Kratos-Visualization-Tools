@@ -70,7 +70,8 @@ def _write_mdpa(
 
     for rec in elements:
         for p in rec.physical_ids:
-            phys_to_elements.setdefault(p, []).append(rec.eid)
+            if p not in node_only_boundary_nodes_by_phys:
+                phys_to_elements.setdefault(p, []).append(rec.eid)
             phys_to_nodes.setdefault(p, set()).update(rec.conn)
 
     for rec in conditions:

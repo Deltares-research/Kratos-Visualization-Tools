@@ -431,6 +431,100 @@ def test_orientation_fixes_linear_triangle_connectivity():
     assert oriented[0].conn == (1, 2, 3)
 
 
+@pytest.mark.parametrize(
+    "element_type, line_type, points, reflected",
+    [
+        (
+            21, 26,
+            [(0, 0), (1, 0), (0, 1), (1/3, 0), (2/3, 0),
+             (2/3, 1/3), (1/3, 2/3), (0, 2/3), (0, 1/3), (1/3, 1/3)],
+            (0, 2, 1, 8, 7, 6, 5, 4, 3, 9),
+        ),
+        (
+            23, 27,
+            [(0, 0), (1, 0), (0, 1), (0.25, 0), (0.5, 0), (0.75, 0),
+             (0.75, 0.25), (0.5, 0.5), (0.25, 0.75), (0, 0.75), (0, 0.5),
+             (0, 0.25), (0.25, 0.25), (0.5, 0.25), (0.25, 0.5)],
+            (0, 2, 1, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 14, 13),
+        ),
+    ],
+)
+@pytest.mark.parametrize("clockwise", [False, True])
+def test_convert_complete_high_order_triangles(
+    tmp_path, capsys, element_type, line_type, points, reflected, clockwise,
+):
+    node_count = len(points)
+    node_ids = tuple(range(1, node_count + 1))
+    triangle = tuple(node_ids[i] for i in reflected) if clockwise else node_ids
+    bottom_nodes = tuple(i for i, (_x, y) in enumerate(points, 1) if y == 0)
+    reversed_bottom = (2, 1, *reversed(bottom_nodes[2:]))
+    side_nodes = (3, 1, *(i for i, (x, y) in enumerate(points, 1) if x == 0 and 0 < y < 1))
+    coordinates = "\n".join(f"{x} {y} 0" for x, y in points)
+    mesh_path = tmp_path / "high_order.msh"
+    mesh_path.write_text(
+        f"""$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$PhysicalNames
+5
+1 1 "load"
+1 2 "side"
+2 3 "Main"
+2 4 "Material_1"
+2 5 "All_Nodes"
+$EndPhysicalNames
+$Entities
+0 2 1 0
+1 0 0 0 1 0 0 1 1 2 1 2
+2 0 0 0 0 1 0 1 2 2 3 1
+1 0 0 0 1 1 0 3 3 4 5 2 1 2
+$EndEntities
+$Nodes
+1 {node_count} 1 {node_count}
+2 1 0 {node_count}
+{' '.join(map(str, node_ids))}
+{coordinates}
+$EndNodes
+$Elements
+3 3 1 3
+1 1 {line_type} 1
+1 {' '.join(map(str, reversed_bottom))}
+1 2 {line_type} 1
+2 {' '.join(map(str, side_nodes))}
+2 1 {element_type} 1
+3 {' '.join(map(str, triangle))}
+$EndElements
+""",
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "conditions": {"default": "LineNormalFluidFluxDiffOrderCondition"},
+        "boundaries_nodes_only": {"physical_names": ["side", "All_Nodes"]},
+    }), encoding="utf-8")
+    output_path = tmp_path / "output.mdpa"
+
+    convert(mesh_path, output_path, config_path=config_path, fix_condition_orientation=True)
+
+    output = output_path.read_text(encoding="utf-8")
+    assert f"Begin Elements SmallStrainUPwDiffOrderElement2D{node_count}N" in output
+    assert f"  3 0 {' '.join(map(str, node_ids))}" in output
+    assert f"  1 0 {' '.join(map(str, bottom_nodes))}" in output
+    assert f"Begin Conditions LineNormalFluidFluxDiffOrderCondition2D{len(bottom_nodes)}N" in output
+    for name in ("Main", "Material_1"):
+        block = output.split(f"Begin SubModelPart {name}\n")[1].split("End SubModelPart\n")[0]
+        assert "Begin SubModelPartElements\n    3\n" in block
+    for name, expected_nodes in (("All_Nodes", node_ids), ("side", side_nodes)):
+        block = output.split(f"Begin SubModelPart {name}\n")[1].split("End SubModelPart\n")[0]
+        assert "SubModelPartElements" not in block
+        assert "SubModelPartConditions" not in block
+        actual_nodes = block.split("Begin SubModelPartNodes\n")[1].split("End SubModelPartNodes")[0]
+        assert set(map(int, actual_nodes.split())) == set(expected_nodes)
+    summary = capsys.readouterr().out
+    assert "Triangles area-equivalent size:" in summary
+    assert "NO_ADJACENT (no matching element edge in either direction): 0" in summary
+
+
 def test_orientation_fixes_quad8_connectivity():
     nodes = {
         1: (0.0, 0.0, 0.0),

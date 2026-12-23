@@ -57,6 +57,11 @@ It then writes a Kratos `.mdpa` file containing:
 - The mesh must be an ASCII `.msh` file
 - The mesh must use Gmsh 4.x format
 - The script is focused on 2D models
+- Complete cubic T10 (Gmsh type 21) and quartic T15 (type 23) triangles are
+  supported with `small_strain_diff_order`. Their Gmsh node ordering matches
+  Kratos, including T15's three interior nodes. Clockwise triangles are
+  reflected with all edge and interior nodes, and reversing L4/L5 conditions
+  also reverses their interior edge nodes.
 
 ## Command line usage
 
@@ -152,7 +157,7 @@ Supported keys:
   object `{"name": ..., "orientation": {...}}`, see [Line orientation](#line-orientation)
 - `line3_input_order`: optional orientation rule for 3-node line conditions
 - `reverse_orientation_by_physical_name`: list of physical group names whose
-  line conditions get their first two node IDs swapped, applied after
+  line conditions get their endpoints swapped and interior nodes reversed, applied after
   condition-orientation checking/fixing. Use this to force a specific node
   order for a boundary (e.g. to match an externally supplied reference
   `.mdpa`'s convention) even when the connectivity already matches its
@@ -233,7 +238,11 @@ node order for a vertical sheet pile (bottom to top), use
 
 ### `boundaries_nodes_only`
 
-Marks physical groups that should contribute only nodes to the submodel part, not conditions.
+Marks physical groups that should contribute only nodes to the submodel part,
+not conditions or elements. Curve groups suppress their line conditions.
+Surface and volume groups collect all their element nodes, including high-order
+edge and interior nodes, without suppressing the domain elements themselves.
+Other physical groups on the same surface or volume retain their elements.
 
 Supported keys:
 
@@ -280,6 +289,51 @@ Example:
 **Migration**: Line groups whose names contain sheetpile are no longer promoted to Elements automatically. To emit one as an Element, list it explicitly in elements.by_physical_name (see the example above). Otherwise, it is written as a Condition without a warning.
 
 ## Example files
+
+### Green levee: T10 and T15
+
+`green_levee.geo` reproduces the domain outline and submodel-part roles of
+`Green-Levee-with-C-Phi-Reduction/kratos_slope_c-phi/plxMesh.mdpa`:
+
+- The outline is `(0,0), (20,0), (20,10), (10,10), (4,4), (0,4)` in metres.
+- `Main` and `Material_1` contain all nodes and domain elements.
+- `All_Nodes` contains every domain node, but no elements or conditions.
+- `Base_Nodes` contains the bottom edge (`y = 0`).
+- `Side_Nodes` contains the vertical edges (`x = 0` and `x = 20`).
+- No conditions are emitted, matching the original model.
+
+Run these commands from this folder:
+
+```powershell
+gmsh -2 green_levee.geo -setnumber order 3 -o green_levee_T10.msh
+python msh_to_mdpa.py green_levee_T10.msh green_levee_T10.mdpa --config-json green_levee_msh_to_mdpa.json
+
+gmsh -2 green_levee.geo -setnumber order 4 -o green_levee_T15.msh
+python msh_to_mdpa.py green_levee_T15.msh green_levee_T15.mdpa --config-json green_levee_msh_to_mdpa.json
+```
+
+Order 3 produces `SmallStrainUPwDiffOrderElement2D10N`; order 4 produces
+`SmallStrainUPwDiffOrderElement2D15N`. Use a Kratos build registering these
+elements. Order 2 is also available for a T6 different-order comparison.
+The original model uses equal-order `UPwSmallStrainElement2D6N`, so T6
+different-order is not the identical baseline formulation.
+
+The default corner-node spacing is `0.9` m, comparable to the source mesh.
+Override it with `-setnumber mesh_size 0.6`, for example. Both orders use the
+same underlying linear triangulation for a fixed mesh size and Gmsh version,
+but neither reproduces the original node IDs or exact triangulation.
+The complete 15-node triangle is required, not the incomplete 12-node triangle.
+
+For each trial, copy the generated MDPA into a separate copy of the stage model
+and set `solver_settings.model_import_settings.input_filename` to its basename
+(without `.mdpa`) in the stages that import a mesh. Alternatively, name it
+`plxMesh.mdpa` in the trial directory. Leave the existing model untouched.
+The material JSON may retain `properties_id: 1`: the MDPA uses placeholder
+properties 0, and material import reassigns the `Material_1` elements.
+Mesh generation and import checks do not establish C-phi convergence or
+stability-factor accuracy; validate the stages and mesh convergence separately.
+
+### Other examples
 
 For the default run in this folder, the script expects:
 

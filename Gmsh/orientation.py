@@ -11,7 +11,7 @@ from .msh_parser import ElemRecord
 
 def _element_corner_nodes(conn: tuple[int, ...]) -> list[int]:
     nn = len(conn)
-    if nn in (3, 6, 10):
+    if nn in (3, 6, 10, 15):
         return list(conn[:3])
     if nn in (4, 8, 9):
         return list(conn[:4])
@@ -44,6 +44,7 @@ def _flip_condition_conn(conn: tuple[int, ...]) -> tuple[int, ...]:
         return tuple(conn)
     out = list(conn)
     out[0], out[1] = out[1], out[0]
+    out[2:] = reversed(out[2:])
     return tuple(out)
 
 
@@ -497,6 +498,13 @@ def _orient_elements_for_output(
                     elif len(rec_conn) == 6:
                         n0, n1, n2, m0, m1, m2 = rec_conn[0:6]
                         out_conn = [n0, n2, n1, m2, m1, m0]
+                    elif len(rec_conn) == 10:
+                        out_conn = [rec_conn[i] for i in (0, 2, 1, 8, 7, 6, 5, 4, 3, 9)]
+                    elif len(rec_conn) == 15:
+                        out_conn = [
+                            rec_conn[i]
+                            for i in (0, 2, 1, 11, 10, 9, 8, 7, 6, 5, 4, 3, 12, 14, 13)
+                        ]
                     elif len(rec_conn) in (4, 8, 9):
                         out_conn = _map_quad_conn_to_ccw(rec_conn)
         except Exception:

@@ -40,7 +40,7 @@ def draw_element_mesh(ax, elements, id_to_pos, xy, *, section=False, **style):
             boundary = [nodes[i] for i in (0, 3, 1, 4, 2, 5)]
         elif len(nodes) in (8, 9):
             boundary = [nodes[i] for i in (0, 4, 1, 5, 2, 6, 3, 7)]
-        elif len(nodes) == 10:
+        elif len(nodes) in (10, 15):
             boundary = nodes[:3]
         else:
             continue

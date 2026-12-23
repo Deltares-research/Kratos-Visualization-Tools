@@ -156,7 +156,7 @@ class InteractiveViewer:
         
         # Add surface element centroids keyed by real element IDs.
         for elem_id, nodes in surface_elements:
-            if len(nodes) in (3, 6, 10):
+            if len(nodes) in (3, 6, 10, 15):
                 corner_nodes = nodes[:3]
             elif len(nodes) in (4, 8, 9):
                 corner_nodes = nodes[:4]
@@ -938,7 +938,7 @@ class InteractiveViewer:
                 indices = (0, 3, 1, 4, 2, 5)
             elif len(connected) in (8, 9):
                 indices = (0, 4, 1, 5, 2, 6, 3, 7)
-            elif len(connected) == 10:
+            elif len(connected) in (10, 15):
                 indices = (0, 1, 2)
             else:
                 indices = range(len(connected))

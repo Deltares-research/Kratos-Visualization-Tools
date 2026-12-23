@@ -231,6 +231,8 @@ class QtInteractiveViewer(InteractiveViewer):
         step, result_type, values = self._load_plot_data()
         if not values:
             raise ValueError("No values are available for this result, step and location.")
+        if not any(np.any(np.isfinite(value)) for value in values.values()):
+            raise ValueError("No finite values are available for this result, step and location.")
         return step, result_type, values, self._compute_plot_arrays(result_type, values)
 
     def draw_menu(self):
@@ -487,6 +489,7 @@ class GidMainWindow(QtWidgets.QMainWindow):
 
     def run_action(self, action):
         previous_state = self.viewer.__dict__.copy()
+        previous_limits = (self.viewer.ax0.get_xlim(), self.viewer.ax0.get_ylim())
         try:
             action()
             self.sync_controls()
@@ -500,6 +503,8 @@ class GidMainWindow(QtWidgets.QMainWindow):
             self.viewer.animation_scale = None
             message = str(exc)
             try:
+                self.viewer.ax0.set_xlim(previous_limits[0])
+                self.viewer.ax0.set_ylim(previous_limits[1])
                 self.redraw()
             except (OSError, ValueError, RuntimeError) as recovery_error:
                 message += f"\nCould not redraw the previous selection: {recovery_error}"

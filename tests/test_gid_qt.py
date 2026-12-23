@@ -1942,6 +1942,40 @@ def test_failed_selection_restores_operable_controls(window, monkeypatch, attrib
     assert window.viewer.show_mesh
 
 
+@pytest.mark.parametrize("value", ["-nan(ind)", "nan"])
+def test_unavailable_result_preserves_plot_and_zoom(app, options, monkeypatch, value):
+    with options["res_path"].open("a", encoding="utf-8") as stream:
+        stream.write(
+            '\nGaussPoints "head_gp" ElemType Triangle\n'
+            'Number Of Gauss Points: 1\nNatural Coordinates: Internal\nEnd GaussPoints\n'
+            'Result "HYDRAULIC_HEAD" "Load" 2 Scalar OnGaussPoints "head_gp"\n'
+            f'Values\n10 {value}\nEnd Values\n'
+        )
+    options["headers"] = scan_result_headers(options["res_path"])
+    window = GidMainWindow(**options)
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    try:
+        viewer = window.viewer
+        viewer.ax0.set_xlim(0.2, 0.8)
+        viewer.ax0.set_ylim(0.1, 0.7)
+        window.result.setCurrentText("HYDRAULIC_HEAD")
+        assert warnings and "values" in warnings[-1].lower()
+        assert viewer.current_result == window.result.currentText() == "PRESSURE"
+        assert viewer.ax0.get_title() == "PRESSURE @ step 2"
+        np.testing.assert_allclose(viewer.ax0.get_xlim(), (0.2, 0.8))
+        np.testing.assert_allclose(viewer.ax0.get_ylim(), (0.1, 0.7))
+        window.result.setCurrentText("DISPLACEMENT")
+        assert viewer.current_result == "DISPLACEMENT"
+        assert viewer.ax0.get_title() == "DISPLACEMENT @ step 2"
+        np.testing.assert_allclose(viewer.ax0.get_xlim(), (0.2, 0.8))
+        np.testing.assert_allclose(viewer.ax0.get_ylim(), (0.1, 0.7))
+        assert len(warnings) == 1
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
 def test_renderer_existing_application(app, options):
     window = render_plot_gui(**options)
     assert window.isVisible()

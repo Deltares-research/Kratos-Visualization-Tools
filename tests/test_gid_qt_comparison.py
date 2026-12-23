@@ -29,6 +29,19 @@ def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def isolated_settings(tmp_path, monkeypatch):
+    settings_type = QtCore.QSettings
+    settings_path = tmp_path / "settings.ini"
+
+    class IsolatedSettings(settings_type):
+        def __init__(self, *args):
+            super().__init__(str(settings_path), settings_type.Format.IniFormat)
+
+    monkeypatch.setattr(QtCore, "QSettings", IsolatedSettings)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+
+
 @pytest.fixture
 def options(tmp_path):
     write_mesh(tmp_path / "first.post.msh")
@@ -101,6 +114,102 @@ def test_comparison_controls_and_layout(window, app):
     QTest.keyClicks(window.profile_x, "npq")
     assert v.current_result == "DISPLACEMENT" and window.isVisible()
     app.processEvents()
+
+
+def test_calculated_field_compares_each_solution_and_restores_settings(window, tmp_path, monkeypatch):
+    from kratos_visualization_tools.gid import cli
+    from kratos_visualization_tools.gid.profile_bundle import save_profile_bundle
+    from kratos_visualization_tools.gid.qt_viewer import CalculatedFieldDialog
+    import sys
+
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    buttons = {button.text(): button for button in window.findChildren(QtWidgets.QPushButton)}
+    assert "New field…" in buttons
+    dialog = CalculatedFieldDialog(window)
+    assert {dialog.input.itemText(i) for i in range(dialog.input.count())} == {
+        "X", "Y", "PRESSURE", "DISPLACEMENT"
+    }
+    dialog.name.setCurrentText("NORMALIZED")
+    dialog.formula.setPlainText("PRESSURE / median(PRESSURE)")
+    dialog._apply()
+    viewer = window.viewer
+    assert not warnings
+    assert viewer.current_result == window.result.currentText() == "NORMALIZED"
+    assert [field["step"] for field in viewer.fields] == [2, 1]
+    np.testing.assert_allclose(viewer.fields[0]["scalar"], np.array([10, 11, 12]) / 11)
+    np.testing.assert_allclose(viewer.fields[1]["scalar"], np.array([20, 21, 22]) / 21)
+    _, rows = viewer._build_comparison_table(0, 0)
+    row = next(row for row in rows if row[0] == "NORMALIZED")
+    assert row[1].startswith("0.909091") and row[2].startswith("0.952381")
+    window.style.setCurrentText("difference")
+    assert viewer.difference_field["scalar"][0] == pytest.approx(20 / 21 - 10 / 11)
+    window.step.setCurrentText("1")
+    np.testing.assert_allclose(viewer.fields[0]["scalar"], [0, 1, 2])
+
+    dialog = CalculatedFieldDialog(window)
+    dialog.name.setCurrentText("NORMALIZED")
+    dialog.formula.setPlainText("PRESSURE / 0")
+    dialog._apply()
+    assert warnings and "Division by zero" in warnings[-1]
+    assert viewer.calculated_fields == {"NORMALIZED": "PRESSURE / median(PRESSURE)"}
+    assert viewer.current_result == "NORMALIZED"
+    dialog.formula.setPlainText("PRESSURE + X")
+    dialog._apply()
+    assert viewer.calculated_fields == {"NORMALIZED": "PRESSURE + X"}
+    np.testing.assert_allclose(viewer.fields[0]["scalar"], [10, 12, 12])
+    np.testing.assert_allclose(viewer.fields[1]["scalar"], [20, 23, 22])
+    window.profile_path.setText("0,0;0,1")
+    window.apply_profile()
+    bundle = save_profile_bundle(viewer, tmp_path, include_difference=True)
+    assert json.loads(bundle.read_text())["metadata"]["formula"] == "PRESSURE + X"
+
+    path = tmp_path / "comparison.json"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(path), ""))
+    window.save_file("settings")
+    assert json.loads(path.read_text())["calculated_fields"] == viewer.calculated_fields
+    image = tmp_path / "comparison.png"
+    monkeypatch.setattr(sys, "argv", ["visualize_gid_results", "--settings", str(path),
+                                     "--save", str(image)])
+    cli.main()
+    assert image.is_file() and image.stat().st_size > 0
+
+
+def test_calculated_field_rejects_missing_solution_input(window, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    assert not window.run_action(lambda: window.define_calculated_field("BAD", "TEMPERATURE + 1"))
+    assert warnings and "unavailable" in warnings[-1]
+    assert window.viewer.current_result == "PRESSURE"
+    assert "BAD" not in window.viewer.calculated_fields
+
+
+def test_calculated_field_projects_gauss_values_on_each_mesh(app, options, monkeypatch):
+    from kratos_visualization_tools.gid.parsing import scan_result_headers
+
+    second = options["second"]
+    with second.res_path.open("a", encoding="utf-8") as stream:
+        stream.write(
+            'Result "STRESS" "Load" 1 Matrix OnGaussPoints "GP"\n'
+            'Values\n110 7 2 3 4 5 6\nEnd Values\n'
+        )
+    second.headers = scan_result_headers(second.res_path)
+    window = GidComparisonWindow(**options)
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    try:
+        assert window.run_action(lambda: window.define_calculated_field("COMBINED", "STRESS.xx + X"))
+        np.testing.assert_allclose(window.viewer.fields[0]["scalar"], [1, 2, 1])
+        np.testing.assert_allclose(window.viewer.fields[1]["scalar"], [7, 9, 7])
+        assert not window.run_action(
+            lambda: window.define_calculated_field("BAD", "1 / (PRESSURE - 20)"))
+        assert "second" in warnings[-1] and "Division by zero" in warnings[-1]
+        assert window.viewer.current_result == "COMBINED"
+        assert window.viewer.calculated_fields == {"COMBINED": "STRESS.xx + X"}
+    finally:
+        window.close()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def test_comparison_control_panel_is_compact(window, app):

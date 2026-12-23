@@ -296,6 +296,7 @@ def render_comparison(
     profile_path: Optional[Sequence[Tuple[float, float]]] = None,
     color_scale: str = "linear",
     color_linthresh: Optional[float] = None,
+    calculated_fields: Optional[Dict[str, str]] = None,
 ):
     """Render two solutions with one shared scale, interactively or to an image."""
     viewer = ComparisonViewer(
@@ -319,6 +320,7 @@ def render_comparison(
         profile_path=profile_path,
         color_scale=color_scale,
         color_linthresh=color_linthresh,
+        calculated_fields=calculated_fields,
     )
     if out_path is None:
         plt.show()

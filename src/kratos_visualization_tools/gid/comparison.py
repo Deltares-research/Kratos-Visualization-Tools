@@ -6,6 +6,7 @@ import json
 import math
 import re
 import textwrap
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import matplotlib.pyplot as plt
@@ -19,6 +20,7 @@ from .parsing import detect_profile_nodes
 from .drawing import color_normalization, draw_element_mesh, draw_scalar_isolines, draw_triangulation_boundary
 from .sections import SectionNodes
 from .results import compare_result_names, load_result_values, load_solution_field
+from .expressions import calculated_headers, validate_calculated_field_name
 
 
 class ComparisonViewer:
@@ -55,12 +57,17 @@ class ComparisonViewer:
         profile_path: Optional[Sequence[Tuple[float, float]]] = None,
         color_scale: str = "linear",
         color_linthresh: Optional[float] = None,
+        calculated_fields: Optional[Dict[str, str]] = None,
     ):
         color_normalization(color_scale, color_linthresh, 0.0, 1.0)
         self.color_scale = color_scale
         self.color_linthresh = color_linthresh
-        self.solutions = (first, second)
-        self.common_names, self.first_only, self.second_only = compare_result_names(first.headers, second.headers)
+        self.calculated_fields = dict(calculated_fields or {})
+        self.solutions = self._solutions_with_calculated_fields((first, second), self.calculated_fields)
+        self.common_names, self.first_only, self.second_only = compare_result_names(
+            self.solutions[0].headers, self.solutions[1].headers)
+        if initial_result in self.calculated_fields and initial_result not in self.common_names:
+            raise ValueError(f"Calculated field '{initial_result}' is unavailable in one or both solutions.")
         if not self.common_names:
             raise ValueError("The two solutions have no result variables in common.")
         self.result_names = self.common_names
@@ -114,6 +121,44 @@ class ComparisonViewer:
         self.difference_field = None
         self.update_plot()
 
+    @staticmethod
+    def _solutions_with_calculated_fields(solutions, definitions):
+        return tuple(replace(solution, headers=calculated_headers(solution.headers, definitions))
+                     for solution in solutions)
+
+    @property
+    def headers(self):
+        common = {header.name for header in self.solutions[0].headers if header.header_line >= 0}
+        common &= {header.name for header in self.solutions[1].headers if header.header_line >= 0}
+        return [header for header in self.solutions[0].headers
+                if header.header_line >= 0 and header.name in common]
+
+    def define_calculated_field(self, name, formula):
+        validate_calculated_field_name(name)
+        if any(key != name and key.casefold() == name.casefold()
+               for key in self.calculated_fields):
+            raise ValueError("A calculated field with this name already exists.")
+        definitions = {**self.calculated_fields, name: formula}
+        solutions = self._solutions_with_calculated_fields(self.solutions, definitions)
+        for solution in solutions:
+            if not any(header.name == name and header.header_line < 0 for header in solution.headers):
+                raise ValueError(f"Calculated field '{name}' is unavailable in {solution.label}; "
+                                 "check its input fields and common steps.")
+            try:
+                load_solution_field(solution, name, "latest", "OnNodes",
+                                    self.current_component, self.current_tensor_component, definitions)
+            except ValueError as error:
+                raise ValueError(f"{solution.label}: {error}") from error
+        self.calculated_fields = definitions
+        self.solutions = solutions
+        self.common_names, self.first_only, self.second_only = compare_result_names(
+            solutions[0].headers, solutions[1].headers)
+        self.result_names = self.common_names
+        self.current_result = name
+        self.result_idx = self.result_names.index(name)
+        self.current_step_str = "latest"
+        self.current_location = "OnNodes"
+
     def _load_fields(self):
         fields = []
         for solution in self.solutions:
@@ -125,6 +170,7 @@ class ComparisonViewer:
                     self.current_location,
                     self.current_component,
                     self.current_tensor_component,
+                    self.calculated_fields,
                 )
             )
         self.fields = fields
@@ -478,6 +524,11 @@ class ComparisonViewer:
 
         if selected is None:
             return None
+        if result_name in self.calculated_fields:
+            field = load_solution_field(
+                solution, result_name, str(selected.step), selected.location,
+                self.current_component, self.current_tensor_component, self.calculated_fields)
+            return field["step"], field["location"], field["result_type"], field["values"]
         step, location, result_type, values = load_result_values(
             solution.headers,
             solution.res_path,
@@ -791,6 +842,7 @@ class ComparisonViewer:
             "show_domain_edge": self.show_domain_edge,
             "show_isoline_labels": self.show_isoline_labels,
             "show_profile": self.show_profile,
+            "calculated_fields": self.calculated_fields,
         }
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")

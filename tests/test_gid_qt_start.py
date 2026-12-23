@@ -174,6 +174,25 @@ def test_comparison_pickers_launch_comparison_window(tmp_path, start_window, mon
     assert directories == [str(Path.cwd()), str(tmp_path)]
 
 
+def test_comparison_picker_accepts_calculated_field_defaults(tmp_path, start_window, monkeypatch):
+    from kratos_visualization_tools.gid import qt_start
+
+    first, second = tmp_path / "first.post.msh", tmp_path / "second.post.msh"
+    write_mesh(first)
+    write_results(tmp_path / "first.post.res")
+    write_second_mesh(second)
+    write_second_results(tmp_path / "second.post.res")
+    selected = iter((str(first), str(second)))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (next(selected), ""))
+    calls = []
+    monkeypatch.setattr(qt_start, "render_comparison_gui", lambda **options: calls.append(options))
+    start_window.defaults["result"] = "DOUBLE"
+    start_window.defaults["calculated_fields"] = {"DOUBLE": "PRESSURE * 2"}
+    start_window.open_comparison()
+    assert calls[0]["initial_result"] == "DOUBLE"
+    assert calls[0]["calculated_fields"] == {"DOUBLE": "PRESSURE * 2"}
+
+
 @pytest.mark.parametrize("single_isolines", [False, True])
 def test_cli_chooser_keeps_comparison_isolines_enabled(
         tmp_path, monkeypatch, app, single_isolines):

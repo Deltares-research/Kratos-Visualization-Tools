@@ -203,20 +203,41 @@ def load_solution_field(
     requested_location: Optional[str],
     component: str,
     tensor_component_mode: str,
+    calculated_fields: Optional[Dict[str, str]] = None,
 ):
     """Load and reduce one solution's selected result to plottable scalar data."""
-    step, location, result_type, values = load_result_values(
-        solution.headers,
-        solution.res_path,
-        result_name,
-        requested_step,
-        requested_location,
-        solution.surface_elements,
-        solution.line_meshes,
-        solution.all_nodes if isinstance(solution.all_nodes, SectionNodes) else None,
-    )
-
     node_ids, id_to_pos, points = build_node_arrays(solution.all_nodes)
+    tri = triangulation_from_connectivity(solution.triangles, id_to_pos, points[:, :2])
+    if calculated_fields and result_name in calculated_fields:
+        from .expressions import FieldExpression
+
+        step, location = pick_step(solution.headers, result_name, requested_step, requested_location)
+        expression = FieldExpression(calculated_fields[result_name], [
+            header for header in solution.headers if header.header_line >= 0
+        ])
+
+        def load_input(name, input_location):
+            _, _, input_type, input_values = load_result_values(
+                solution.headers, solution.res_path, name, str(step), input_location,
+                solution.surface_elements, solution.line_meshes,
+                solution.all_nodes if isinstance(solution.all_nodes, SectionNodes) else None,
+            )
+            return input_type, input_values
+
+        values = expression.evaluate(node_ids, load_input, tri, coordinates=points)
+        result_type = "Scalar"
+    else:
+        step, location, result_type, values = load_result_values(
+            solution.headers,
+            solution.res_path,
+            result_name,
+            requested_step,
+            requested_location,
+            solution.surface_elements,
+            solution.line_meshes,
+            solution.all_nodes if isinstance(solution.all_nodes, SectionNodes) else None,
+        )
+
     scalar = build_scalar_field_from_values(
         values,
         node_ids,
@@ -225,7 +246,6 @@ def load_solution_field(
         component,
         tensor_component_mode,
     )
-    tri = triangulation_from_connectivity(solution.triangles, id_to_pos, points[:, :2])
     return {
         "step": step,
         "location": location,

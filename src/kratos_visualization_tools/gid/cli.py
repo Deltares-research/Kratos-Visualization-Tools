@@ -243,12 +243,14 @@ def main():
         parser.error("name is required unless --extract-json is used or comparison settings provide solution paths")
 
     if args.compare:
-        if args.calculated_fields:
-            parser.error("Calculated fields are supported only in the single/folder viewer.")
         first = load_solution_data(args.name, "solution 1", base_dir=Path.cwd())
         second = load_solution_data(args.compare, "solution 2", base_dir=Path.cwd())
         print_comparison_summary(first, second)
-        common_names, _, _ = compare_result_names(first.headers, second.headers)
+        effective = ComparisonViewer._solutions_with_calculated_fields(
+            (first, second), args.calculated_fields)
+        common_names, _, _ = compare_result_names(effective[0].headers, effective[1].headers)
+        if args.result in args.calculated_fields and args.result not in common_names:
+            raise ValueError(f"Calculated field '{args.result}' is unavailable in one or both solutions.")
         if not common_names:
             raise RuntimeError("The two solutions have no result variables in common.")
         if args.list:
@@ -293,6 +295,7 @@ def main():
             profile_path=profile_path,
             color_scale=args.color_scale,
             color_linthresh=args.color_linthresh,
+            **({"calculated_fields": args.calculated_fields} if args.calculated_fields else {}),
             **({
                 "initial_show_mesh": args.initial_show_mesh,
                 "initial_show_isolines": args.initial_show_isolines,

@@ -145,7 +145,7 @@ unavailable in a stage rather than mixing different fields on one scale.
 
 #### Calculated fields
 
-In the single-solution or folder desktop viewer, click **New field…** to open
+In the single-solution, folder, or comparison desktop viewer, click **New field…** to open
 the **Calculated field** popup. Enter a unique **Display name** and a formula.
 The display name is the plot/result label, not a formula variable: spaces and
 punctuation are allowed, for example
@@ -268,8 +268,16 @@ unavailable there (reported in the status bar/result tooltip); attempting to
 switch stages while it is selected reports an error and retains the previous
 stage. Choose an original result first to browse such a stage.
 Profile bundles record the formula in their metadata.
-This popup is not available in comparison mode. Saved calculated-field settings
-require interactive rendering, not `--save` static rendering.
+In comparison mode the same formula is evaluated independently on each
+solution's mesh, using that solution's fields, coordinates and statistics
+(including its own median). The input list contains fields common to both
+solutions. Each formula must have available input steps within each solution.
+`latest` selects the latest available formula step independently for each
+solution; explicit step choices are common to both. The existing difference
+style compares the two evaluated fields as solution 2 minus solution 1.
+Comparison settings save the definitions and can be reopened with `--settings`,
+including for static `--save` exports. Single-solution calculated-field settings
+require interactive rendering.
 
 Both viewing modes use a compact 240-pixel control sidebar with labels above
 their fields and vertical scrolling, leaving more space for the plot.
@@ -355,6 +363,7 @@ Folder browsing cannot be combined with comparison.
 The comparison sidebar provides:
 
 - common result and location selectors, vector components and tensor reductions;
+- **New field…** to define a formula evaluated separately on both solutions;
 - `latest` (resolved independently for each solution), common numeric steps,
   a step slider, and Previous/Next step buttons;
 - all five comparison styles, colormap, contour levels, isolines and labels;

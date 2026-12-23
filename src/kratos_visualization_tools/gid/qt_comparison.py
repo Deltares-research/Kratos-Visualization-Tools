@@ -78,6 +78,7 @@ class GidComparisonWindow(GidMainWindow):
 
     def __init__(self, **options):
         QtWidgets.QMainWindow.__init__(self)
+        self.settings = QtCore.QSettings("Kratos-Visualization-Tools", "GiD Results Viewer")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("GiD Solution Comparison")
         self.resize(1400, 850)
@@ -118,6 +119,8 @@ class GidComparisonWindow(GidMainWindow):
             label.setWordWrap(True)
             self.form.addRow(solution.label, label)
         self.result = self.combo("Result", [], self.select_result)
+        self.button("New field…", self.open_calculated_field).setToolTip(
+            "Apply the same calculated field separately to both solutions.")
         self.location = self.combo("Location", [], self.select_location)
         self.step = self.combo("Step", [], self.select_step)
         self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
@@ -238,6 +241,10 @@ class GidComparisonWindow(GidMainWindow):
         self.viewer.ax0.set_xlim(limits[0])
         self.viewer.ax0.set_ylim(limits[1])
         self.toolbar.update()
+
+    def define_calculated_field(self, name, formula):
+        self.viewer.define_calculated_field(name, formula)
+        self.redraw()
 
     def select_result(self, value):
         self.viewer.current_result = value

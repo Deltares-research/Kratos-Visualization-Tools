@@ -97,7 +97,7 @@ def save_profile_bundle(viewer, parent, *, include_difference=False):
                                 if getattr(viewer, "profile_sample_soil", False)
                                 else "selected wall node IDs")
         metadata["walls"] = [{"series": key, "label": label} for key, label, _ in profiles]
-    if not comparison and viewer.current_result in getattr(viewer, "calculated_fields", {}):
+    if viewer.current_result in getattr(viewer, "calculated_fields", {}):
         metadata["formula"] = viewer.calculated_fields[viewer.current_result]
     if not comparison and isinstance(viewer.all_nodes, SectionNodes):
         metadata["section_axis"] = viewer.all_nodes.axis

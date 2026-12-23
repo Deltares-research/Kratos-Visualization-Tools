@@ -161,10 +161,6 @@ class GidStartWindow(QtWidgets.QMainWindow):
             self._show_error(error)
 
     def open_comparison(self):
-        if self.defaults.get("calculated_fields"):
-            self._show_error(ValueError(
-                "Calculated fields are supported only in the single/folder viewer."))
-            return
         first_path = self._choose_solution("Choose the first GiD solution")
         if first_path is None:
             return
@@ -174,8 +170,12 @@ class GidStartWindow(QtWidgets.QMainWindow):
         try:
             first = self._solution(first_path, first_path.stem)
             second = self._solution(second_path, second_path.stem)
-            common = sorted({header.name for header in first.headers}
-                            & {header.name for header in second.headers})
+            definitions = self.defaults.get("calculated_fields", {})
+            effective = ComparisonViewer._solutions_with_calculated_fields((first, second), definitions)
+            common = sorted({header.name for header in effective[0].headers}
+                            & {header.name for header in effective[1].headers})
+            if self.defaults.get("result") in definitions and self.defaults["result"] not in common:
+                raise ValueError(f"Calculated field '{self.defaults['result']}' is unavailable in one or both solutions.")
             if not common:
                 raise RuntimeError("The two solutions have no result variables in common.")
             requested = self.defaults.get("result")
@@ -206,6 +206,7 @@ class GidStartWindow(QtWidgets.QMainWindow):
                 "initial_show_mesh": self.defaults.get("show_mesh", False),
                 "initial_show_isolines": self.defaults.get("comparison_show_isolines", True),
                 "profile_path": self.defaults.get("profile_path"),
+                **({"calculated_fields": definitions} if definitions else {}),
             }
             render_comparison_gui(**options)
         except (OSError, ValueError, RuntimeError) as error:
